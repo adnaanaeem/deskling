@@ -1,0 +1,479 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod core;
+mod db;
+mod win;
+
+use chrono::{Days, Local, NaiveTime, TimeZone};
+use core::{is_coding, level, Config, Sample, Tracker, CHARACTERS, OUTFITS};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::menu::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt;
+
+const TICK: i64 = 2;
+/// Drawing one small character on the CPU takes half the power of waking the GPU, and 70 MB less memory.
+/// All windows must pass the same switches. The first one is Tauri's default, which this replaces.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu";
+const PET_W: f64 = 240.0;
+const PET_H: f64 = 290.0;
+/// Where the feet are, as a fraction of the window height. Mirrors pet.js.
+const GROUND: f64 = 280.0 / 290.0;
+/// Width and height of the character as fractions of the window; pet.js reports each change of pose.
+static BODY: Mutex<(f64, f64)> = Mutex::new((0.4, 0.6));
+
+struct Inner {
+    cfg: Config,
+    tracker: Tracker,
+    db: Connection,
+    /// Muse is hidden until this time.
+    hidden_until: i64,
+    /// Hidden by a full-screen app or the lock screen.
+    covered: bool,
+}
+
+/// Never hold this lock while calling a window method: those wait for the main thread,
+/// which may itself be waiting for the lock in an event handler.
+struct Shared(Mutex<Inner>);
+
+impl Shared {
+    fn get(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn now() -> i64 {
+    Local::now().timestamp()
+}
+
+/// Local midnights from six days ago to tomorrow.
+fn days() -> [i64; 8] {
+    let today = Local::now().date_naive();
+    std::array::from_fn(|i| {
+        let d = if i < 6 { today - Days::new(6 - i as u64) } else { today + Days::new(i as u64 - 6) };
+        // Where midnight does not exist (DST), 1 am is the start of the day.
+        let at = |h| Local.from_local_datetime(&d.and_time(NaiveTime::from_hms_opt(h, 0, 0).unwrap())).earliest();
+        at(0).or_else(|| at(1)).map_or(0, |t| t.timestamp())
+    })
+}
+
+fn flush(inner: &mut Inner) {
+    let Inner { db, tracker, cfg, .. } = inner;
+    // On failure the spans stay dirty and the next flush retries them.
+    if let Err(e) = db::save(db, &mut tracker.spans).and_then(|_| db::save_config(db, cfg)) {
+        eprintln!("could not save: {e}");
+    }
+    let oldest = now() - 8 * 86400;
+    tracker.spans.retain(|s| s.dirty || s.end > oldest);
+}
+
+fn pet(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("pet")
+}
+
+fn track(app: AppHandle) {
+    let shared = app.state::<Shared>();
+    let transcripts = app.path().home_dir().map(|h| h.join(".claude").join("projects")).unwrap_or_default();
+    let mut code_at = 0;
+    for n in 0u64.. {
+        std::thread::sleep(Duration::from_secs(TICK as u64));
+        let Some(hwnd) = pet(&app).and_then(|w| w.hwnd().ok()) else { continue };
+        let fg = win::foreground(hwnd);
+        if n % 5 == 0 && fg.app.as_deref().is_some_and(is_coding) {
+            code_at = win::newest_transcript(&transcripts);
+        }
+        let t = now();
+        let state = {
+            let mut guard = shared.get();
+            let inner = &mut *guard;
+            inner.covered = fg.locked || (fg.fullscreen && inner.cfg.hide_fullscreen);
+            let sample = Sample { idle: win::idle_secs(), locked: fg.locked, app: fg.app, code_at };
+            inner.tracker.tick(t, sample, &inner.cfg);
+            if n % 15 == 0 {
+                flush(inner);
+            }
+            let (tr, cfg) = (&inner.tracker, &inner.cfg);
+            let strain = tr.strain(t, cfg);
+            json!({
+                "active": tr.active,
+                "paused": cfg.paused,
+                "last_input": tr.last_input(),
+                "away": t - tr.last_input(),
+                "strain": strain,
+                "level": level(strain, cfg),
+                "stages": cfg.stages,
+                "session": tr.session_start(t, cfg).map_or(0, |s| t - s),
+                "coding": tr.app.as_deref().is_some_and(is_coding),
+                "today": tr.active_since(days()[6]),
+                "break_secs": cfg.break_min * 60,
+                "bubbles": cfg.bubbles,
+                "character": cfg.character,
+                "outfit": cfg.outfit,
+            })
+        };
+        let _ = app.emit_to("pet", "state", state);
+        if !win::on_a_monitor(hwnd) {
+            place_pet(&app, None);
+        }
+        apply_visibility(&app);
+    }
+}
+
+/// Lets clicks through everywhere except on Muse, and tells it where the cursor is.
+fn follow_cursor(app: AppHandle) {
+    let mut last = (0, 0);
+    let mut solid: Option<bool> = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let Some(w) = pet(&app) else { continue };
+        let Ok(hwnd) = w.hwnd() else { continue };
+        let shared = app.state::<Shared>();
+        let hidden = {
+            let i = shared.get();
+            i.covered || i.hidden_until > now()
+        };
+        if hidden {
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+        let (c, r) = (win::cursor(), win::window_rect(hwnd));
+        let (w_px, h_px) = ((r.right - r.left) as f64, (r.bottom - r.top) as f64);
+        if (c.x - r.left, c.y - r.top) == last || w_px <= 0.0 {
+            continue;
+        }
+        last = (c.x - r.left, c.y - r.top);
+        let (x, y) = (last.0 as f64 / w_px, last.1 as f64 / h_px);
+        let (bw, bh) = *BODY.lock().unwrap_or_else(|e| e.into_inner());
+        // A box with round corners, standing on the ground.
+        let over = ((x - 0.5) / (bw / 2.0)).powi(4) + ((y - GROUND + bh / 2.0) / (bh / 2.0)).powi(4) <= 1.0;
+        if solid != Some(over) && !(solid == Some(true) && win::mouse_down()) {
+            if w.set_ignore_cursor_events(!over).is_ok() {
+                solid = Some(over);
+            }
+        }
+        let _ = app.emit_to("pet", "cursor", json!({ "x": x, "y": y, "over": over }));
+    }
+}
+
+fn apply_visibility(app: &AppHandle) {
+    let show = {
+        let shared = app.state::<Shared>();
+        let i = shared.get();
+        !i.covered && i.hidden_until <= now()
+    };
+    let Some(w) = pet(app) else { return };
+    if w.is_visible().unwrap_or(show) != show {
+        let _ = if show { w.show() } else { w.hide() };
+        let _ = app.emit_to("pet", "visible", show);
+        refresh_tray(app);
+    }
+}
+
+fn hide_for(app: &AppHandle, secs: i64) {
+    app.state::<Shared>().get().hidden_until = now().saturating_add(secs);
+    apply_visibility(app);
+}
+
+/// Put Muse at `pos`, or in the bottom right corner when that is off every screen.
+fn place_pet(app: &AppHandle, pos: Option<(i32, i32)>) {
+    let Some(w) = pet(app) else { return };
+    let Ok(size) = w.outer_size() else { return };
+    let (sw, sh) = (size.width as i32, size.height as i32);
+    let visible = pos.filter(|p| {
+        let (cx, cy) = (p.0 + sw / 2, p.1 + sh * 7 / 10);
+        w.available_monitors().unwrap_or_default().iter().any(|m| {
+            let a = m.work_area();
+            (a.position.x..a.position.x + a.size.width as i32).contains(&cx)
+                && (a.position.y..a.position.y + a.size.height as i32).contains(&cy)
+        })
+    });
+    let corner = || {
+        let m = w.primary_monitor().ok()??;
+        let a = m.work_area();
+        Some((a.position.x + a.size.width as i32 - sw - 16, a.position.y + a.size.height as i32 - sh))
+    };
+    if let Some((x, y)) = visible.or_else(corner) {
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+fn resize_pet(app: &AppHandle, size: f64) {
+    let Some(w) = pet(app) else { return };
+    let (Ok(pos), Ok(old)) = (w.outer_position(), w.outer_size()) else { return };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let (nw, nh) = ((PET_W * size * scale) as i32, (PET_H * size * scale) as i32);
+    let _ = w.set_size(LogicalSize::new(PET_W * size, PET_H * size));
+    // Grow from the feet, so Muse stays where it sits.
+    let _ = w.set_position(PhysicalPosition::new(
+        pos.x + (old.width as i32 - nw) / 2,
+        pos.y + old.height as i32 - nh,
+    ));
+}
+
+/// Creating a window from the main thread's own event handler deadlocks on Windows, hence the thread.
+fn open_window(app: &AppHandle, label: &'static str, hash: &'static str) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(w) = app.get_webview_window(label) {
+            if label == "panel" {
+                let _ = w.destroy();
+            } else {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+                let _ = app.emit_to(label, "tab", hash);
+            }
+            return;
+        }
+        let b = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(format!("{label}.html{hash}").into()))
+            .additional_browser_args(BROWSER_ARGS);
+        let built = if label == "panel" {
+            const W: f64 = 330.0;
+            const H: f64 = 720.0;
+            let (x, y) = beside_pet(&app, W, H);
+            b.title("Muse")
+                .inner_size(W, H)
+                .position(x, y)
+                .decorations(false)
+                .resizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .build()
+        } else {
+            b.title("Muse").inner_size(980.0, 760.0).min_inner_size(560.0, 480.0).center().build()
+        };
+        match built {
+            Ok(w) => drop(w.set_focus()),
+            Err(e) => eprintln!("could not open {label}: {e}"),
+        }
+    });
+}
+
+/// Logical position for a panel next to Muse, kept on the same screen.
+fn beside_pet(app: &AppHandle, w: f64, h: f64) -> (f64, f64) {
+    let place = || {
+        let p = pet(app)?;
+        let m = p.current_monitor().ok()??;
+        let s = m.scale_factor();
+        let (pos, size) = (p.outer_position().ok()?, p.outer_size().ok()?);
+        let (px, py) = (pos.x as f64 / s, pos.y as f64 / s);
+        let (pw, ph) = (size.width as f64 / s, size.height as f64 / s);
+        let a = m.work_area();
+        let (ax, ay) = (a.position.x as f64 / s, a.position.y as f64 / s);
+        let (aw, ah) = (a.size.width as f64 / s, a.size.height as f64 / s);
+        let left = px + pw * 0.12 - w;
+        let x = if left >= ax + 8.0 { left } else { px + pw * 0.88 };
+        let y = (py + ph - h).clamp(ay + 8.0, (ay + ah - h - 8.0).max(ay + 8.0));
+        Some((x.min(ax + aw - w - 8.0), y))
+    };
+    place().unwrap_or((80.0, 80.0))
+}
+
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let (paused, hidden, size, character, outfit) = {
+        let shared = app.state::<Shared>();
+        let i = shared.get();
+        (i.cfg.paused, i.hidden_until > now(), i.cfg.size, i.cfg.character.clone(), i.cfg.outfit.clone())
+    };
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let check = |id: &str, text: &str, on| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
+    let menu = Menu::with_items(app, &[&item("dash", "Open dashboard")?, &item("settings", "Settings")?])?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&check("pause", "Pause monitoring", paused)?)?;
+    if hidden {
+        menu.append(&item("show", "Show Muse")?)?;
+    } else {
+        menu.append(&item("nap", "Hide for 30 minutes")?)?;
+        menu.append(&item("hide", "Hide until I bring it back")?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    for (id, text) in CHARACTERS {
+        menu.append(&check(&format!("cast:{id}"), text, character == id)?)?;
+    }
+    if character == CHARACTERS[0].0 {
+        let clothes = Submenu::new(app, "Outfit", true)?;
+        for (id, text) in OUTFITS {
+            clothes.append(&check(&format!("wear:{id}"), text, outfit == id)?)?;
+        }
+        menu.append(&clothes)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    for (id, text, s) in [("size0.75", "Small", 0.75), ("size1", "Medium", 1.0), ("size1.4", "Large", 1.4)] {
+        menu.append(&check(id, text, (size - s).abs() < 0.01)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&item("quit", "Quit Muse")?)?;
+    Ok(menu)
+}
+
+fn refresh_tray(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("muse"), build_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    match id {
+        "dash" => open_window(app, "dash", ""),
+        "settings" => open_window(app, "dash", "#settings"),
+        "pause" => {
+            let shared = app.state::<Shared>();
+            let mut i = shared.get();
+            i.cfg.paused = !i.cfg.paused;
+            flush(&mut i);
+        }
+        "show" => hide_for(app, 0),
+        "nap" => hide_for(app, 1800),
+        "hide" => hide_for(app, i64::MAX),
+        "quit" => app.exit(0),
+        _ => {
+            if let Some(id) = id.strip_prefix("cast:") {
+                app.state::<Shared>().get().cfg.character = id.into();
+            }
+            if let Some(id) = id.strip_prefix("wear:") {
+                app.state::<Shared>().get().cfg.outfit = id.into();
+            }
+            if let Some(size) = id.strip_prefix("size").and_then(|s| s.parse().ok()) {
+                app.state::<Shared>().get().cfg.size = size;
+                resize_pet(app, size);
+            }
+        }
+    }
+    refresh_tray(app);
+}
+
+#[tauri::command]
+fn get_stats(shared: State<Shared>) -> Value {
+    let i = shared.get();
+    i.tracker.stats(now(), &days(), &i.cfg)
+}
+
+#[tauri::command]
+fn get_config(app: AppHandle, shared: State<Shared>) -> Value {
+    json!({ "cfg": shared.get().cfg, "characters": CHARACTERS, "outfits": OUTFITS, "autostart": app.autolaunch().is_enabled().unwrap_or(false) })
+}
+
+#[tauri::command]
+async fn set_config(app: AppHandle, cfg: Config, autostart: bool) -> Result<Config, String> {
+    let (cfg, resized) = {
+        let shared = app.state::<Shared>();
+        let mut i = shared.get();
+        let new = Config { pos: i.cfg.pos, ..cfg.sane() };
+        let resized = new.size != i.cfg.size;
+        i.cfg = new.clone();
+        db::save_config(&i.db, &new).map_err(|e| format!("Could not save settings: {e}"))?;
+        (new, resized)
+    };
+    if resized {
+        resize_pet(&app, cfg.size);
+    }
+    refresh_tray(&app);
+    let launch = app.autolaunch();
+    if launch.is_enabled().unwrap_or(false) != autostart {
+        if autostart { launch.enable() } else { launch.disable() }
+            .map_err(|e| format!("Could not change start with Windows: {e}"))?;
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn show(app: AppHandle, label: String) {
+    match label.as_str() {
+        "panel" => open_window(&app, "panel", ""),
+        "settings" => open_window(&app, "dash", "#settings"),
+        _ => {
+            if let Some(p) = app.get_webview_window("panel") {
+                let _ = p.destroy();
+            }
+            open_window(&app, "dash", "");
+        }
+    }
+}
+
+#[tauri::command]
+fn set_body(w: f64, h: f64) {
+    *BODY.lock().unwrap_or_else(|e| e.into_inner()) = (w.clamp(0.1, 1.0), h.clamp(0.1, 1.0));
+}
+
+#[tauri::command]
+fn pet_menu(app: AppHandle, window: tauri::Window) -> Result<(), String> {
+    build_menu(&app).and_then(|m| m.popup(window)).map_err(|e| e.to_string())
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = app.path().app_local_data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let conn = db::open(&dir.join("muse.db"))?;
+    let cfg = db::load_config(&conn);
+    let (spans, next_id) = db::load(&conn, now() - 8 * 86400)?;
+    let (size, pos) = (cfg.size, cfg.pos);
+    let tracker = Tracker { spans, next_id, ..Default::default() };
+    app.manage(Shared(Mutex::new(Inner { cfg, tracker, db: conn, hidden_until: 0, covered: false })));
+
+    let handle = app.handle().clone();
+    WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("pet.html".into()))
+        .additional_browser_args(BROWSER_ARGS)
+        .title("Muse")
+        .inner_size(PET_W * size, PET_H * size)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .visible(false)
+        .build()?;
+    place_pet(&handle, pos);
+
+    TrayIconBuilder::with_id("muse")
+        .icon(app.default_window_icon().ok_or("missing icon")?.clone())
+        .tooltip("Muse")
+        .menu(&build_menu(&handle)?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                let app = tray.app_handle();
+                let hidden = app.state::<Shared>().get().hidden_until > now();
+                hide_for(app, if hidden { 0 } else { i64::MAX });
+            }
+        })
+        .build(app)?;
+
+    let (a, b) = (handle.clone(), handle);
+    std::thread::spawn(move || track(a));
+    std::thread::spawn(move || follow_cursor(b));
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| hide_for(app, 0)))
+        .plugin(tauri_plugin_autostart::init(Default::default(), None))
+        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, pet_menu])
+        .setup(setup)
+        .on_window_event(|w, e| match (w.label(), e) {
+            ("pet", WindowEvent::Moved(p)) => {
+                if let Some(s) = w.try_state::<Shared>() {
+                    s.get().cfg.pos = Some((p.x, p.y));
+                }
+            }
+            ("pet", WindowEvent::CloseRequested { api, .. }) => api.prevent_close(),
+            ("panel", WindowEvent::Focused(false)) => drop(w.destroy()),
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("Muse could not start")
+        .run(|app, e| match e {
+            // Closing the dashboard must not quit Muse; only an explicit quit carries a code.
+            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            RunEvent::Exit => flush(&mut app.state::<Shared>().get()),
+            _ => {}
+        });
+}

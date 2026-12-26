@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Muse</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { padding: 0 clamp(20px, 5vw, 48px) 48px; }
+  main, header { max-width: 960px; margin-inline: auto; }
+  header { display: grid; grid-template-columns: 190px 1fr auto; gap: 20px; align-items: center; padding: 22px 0 10px; }
+  #muse { width: 190px; height: 168px; }
+  h1 { font-size: 30px; line-height: 1.15; }
+  header p { font-size: 16px; }
+  .meter { max-width: 460px; margin-top: 16px; }
+  nav { display: flex; gap: 6px; align-self: start; }
+  nav button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  h2 { font-size: 18px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 34px 44px; margin-top: 26px; }
+  .wide { margin-top: 38px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 12px; font-size: 13px; color: var(--soft); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  .heat { display: grid; grid-template-columns: 44px repeat(24, 1fr); gap: 2px; font-size: 12px; color: var(--soft); align-items: center; }
+  .heat i { height: 20px; border-radius: 3px; background: var(--line); }
+  .heat i:hover { outline: 2px solid var(--ink); }
+  .apps { display: grid; grid-template-columns: max-content 1fr max-content max-content; gap: 9px 14px; align-items: center; }
+  .apps .track i { display: block; height: 12px; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--violet); }
+  .apps .track i.coding { background: var(--amber); }
+  .apps .track i.claude { background: var(--rose); }
+  .apps b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .note { font-size: 13px; color: var(--soft); margin-top: 8px; max-width: 70ch; }
+  details { margin-top: 14px; } summary { cursor: pointer; color: var(--soft); }
+  table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; } th:first-child { text-align: left; }
+  thead th { color: var(--soft); }
+
+  form { max-width: 620px; margin-top: 22px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 28px; }
+  legend { font: 650 18px "Segoe UI Variable Display", "Segoe UI", sans-serif; padding: 0; margin-bottom: 6px; }
+  form label { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 9px 0; border-top: 1px solid var(--line); }
+  form label small { display: block; color: var(--soft); font-size: 13px; }
+  input[type=number] { width: 78px; font: inherit; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--line), var(--ink) 30%); border-radius: 8px; background: var(--bg); color: var(--ink); text-align: right; }
+  select { font: inherit; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--line), var(--ink) 30%); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--rose); flex: none; }
+  input[type=range] { width: 200px; accent-color: var(--rose); }
+  #saved { margin-left: 12px; }
+  @media (max-width: 720px) { header { grid-template-columns: 130px 1fr; } #muse { width: 130px; height: 115px; } nav { grid-column: 1 / -1; } h1 { font-size: 23px; } }
+</style>
+<body>
+<header>
+  <canvas id="muse" aria-hidden="true"></canvas>
+  <div><h1 id="head"></h1><p id="sub" class="soft"></p><div id="meter" class="meter"></div></div>
+  <nav><button id="t-over">Overview</button><button id="t-set">Settings</button></nav>
+</header>
+<main id="over">
+  <div class="cols">
+    <section><h2>Today</h2><dl class="rows" id="today"></dl></section>
+    <section><h2>Sessions</h2><dl class="rows" id="sessions"></dl></section>
+    <section><h2>Breaks</h2><dl class="rows" id="breaks"></dl></section>
+  </div>
+  <div class="cols">
+    <section><h2>Claude</h2><dl class="rows" id="claude"></dl></section>
+    <section style="grid-column: span 2; min-width: 0"><h2>Apps today</h2><div class="apps" id="apps"></div></section>
+  </div>
+  <p class="note">Claude time is time with the Claude window, or a terminal running Claude Code, in front of you. Time with Claude Code is an estimate: a coding app is in front while a Claude Code transcript on this laptop is changing. Muse checks when those files change, not what they say. It can’t see claude.ai in a browser, tokens or billing.</p>
+  <section class="wide"><h2>Last seven days</h2><div class="legend" id="legend"></div><div class="week" id="week"></div>
+    <details><summary>Show as a table</summary><table id="table"></table></details></section>
+  <section class="wide"><h2>When you work</h2><p class="soft" id="busiest" style="margin-bottom:12px"></p><div class="heat" id="heat"></div></section>
+</main>
+<main id="set" hidden>
+  <form id="form">
+    <fieldset><legend>Tiredness</legend>
+      <label><span>Slightly tired after<small>Minutes of work without a real break</small></span><input type="number" name="s0" min="5" max="600" required></label>
+      <label><span>Sleepy after</span><input type="number" name="s1" min="6" max="720" required></label>
+      <label><span>Exhausted after</span><input type="number" name="s2" min="7" max="840" required></label>
+      <label><span>Minutes of rest to recover from sleepy</span><input type="number" name="rest_min" min="1" max="120" required></label>
+      <label><span>Count as idle after<small>Seconds without keyboard or mouse</small></span><input type="number" name="idle_secs" min="30" max="1800" required></label>
+      <label><span>Count as a break after<small>Minutes away. Never shorter than the idle time</small></span><input type="number" name="break_min" min="1" max="60" required></label>
+    </fieldset>
+    <fieldset><legend>Muse</legend>
+      <label><span>Character</span><select name="character"></select></label>
+      <label><span>Outfit<small>For Adnan</small></span><select name="outfit"></select></label>
+      <label><span>Size</span><input type="range" name="size" min="0.5" max="2" step="0.05"></label>
+      <label><span>Speech bubbles</span><input type="checkbox" name="bubbles"></label>
+      <label><span>Hide while an app is full screen</span><input type="checkbox" name="hide_fullscreen"></label>
+      <label><span>Start with Windows</span><input type="checkbox" name="autostart"></label>
+    </fieldset>
+    <fieldset><legend>Privacy</legend>
+      <p class="soft" style="margin-bottom:10px">Everything stays in one file on this laptop. Muse never reads window titles, keystrokes or your screen.</p>
+      <label><span>Pause monitoring</span><input type="checkbox" name="paused"></label>
+      <div id="exclude"></div>
+    </fieldset>
+    <button class="main">Save settings</button><span id="saved" role="status"></span>
+  </form>
+</main>
+<script src="moth.js"></script>
+<script src="adnan/pics.js"></script>
+<script src="adnan.js"></script>
+<script src="shared.js"></script>
+<script src="dash.js"></script>
+</body>
+</html>
