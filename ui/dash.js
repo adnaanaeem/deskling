@@ -102,7 +102,7 @@ async function loadSettings() {
   f.outfit.disabled = cfg.character !== 'adnan';
   cfg.stages.forEach((m, i) => { f[`s${i}`].value = m; });
   for (const k of ['rest_min', 'idle_secs', 'break_min', 'size']) f[k].value = cfg[k];
-  for (const k of ['bubbles', 'clones', 'hide_fullscreen', 'paused']) f[k].checked = cfg[k];
+  for (const k of ['bubbles', 'clones', 'thoughts', 'hide_fullscreen', 'paused']) f[k].checked = cfg[k];
   f.autostart.checked = r.autostart;
   $('chat-note').hidden = !r.chat;
   const seen = [...new Set([...cfg.excluded, ...(stats?.apps.map(a => a.name) ?? [])])].sort();
@@ -120,7 +120,7 @@ form.onsubmit = async e => {
   const n = k => Math.round(Number(f[k].value));
   const next = {
     ...cfg, stages: [n('s0'), n('s1'), n('s2')], rest_min: n('rest_min'), idle_secs: n('idle_secs'), break_min: n('break_min'),
-    character: f.character.value, outfit: f.outfit.value, size: Number(f.size.value), bubbles: f.bubbles.checked, clones: f.clones.checked, hide_fullscreen: f.hide_fullscreen.checked, paused: f.paused.checked,
+    character: f.character.value, outfit: f.outfit.value, size: Number(f.size.value), bubbles: f.bubbles.checked, clones: f.clones.checked, thoughts: f.thoughts.checked, hide_fullscreen: f.hide_fullscreen.checked, paused: f.paused.checked,
     excluded: [...form.querySelectorAll('[name=app]')].filter(b => !b.checked).map(b => b.value),
   };
   try {

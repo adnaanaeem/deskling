@@ -34,6 +34,8 @@ pub struct Config {
     pub bubbles: bool,
     /// Show a clone for each working Claude Code session and helper.
     pub clones: bool,
+    /// Show what each of them is doing. Reads the logs of Claude Code, so off until the user wants it.
+    pub thoughts: bool,
     pub hide_fullscreen: bool,
     pub character: String,
     pub outfit: String,
@@ -52,6 +54,7 @@ impl Default for Config {
             paused: false,
             bubbles: true,
             clones: true,
+            thoughts: false,
             hide_fullscreen: true,
             character: CHARACTERS[0].0.into(),
             outfit: OUTFITS[0].0.into(),

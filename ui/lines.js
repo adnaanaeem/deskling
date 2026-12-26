@@ -34,6 +34,11 @@ const CHAT = [
   'Did you save? Just checking.',
   'Nice cursor. Very pointy.',
 ];
+const BOSS = [
+  'FASTER! Those bugs won’t fix themselves!', 'Type! Type! Type!', 'I believe in you! NOW TYPE!', 'No coffee until the tests pass!',
+  'Beautiful work! Do it again, but faster!', 'Chop chop, tiny me!', 'Who left a console.log in there?!', 'Less yawning, more coding!',
+  'You’re all my favourites! BACK TO WORK!', 'Deadline! I don’t know which one, but DEADLINE!', 'Look at those little fingers go! MORE!', 'Give me twenty! Commits, I mean!',
+];
 const TOUCHED = ['Hehe, that tickles!', 'Careful with the hair!', 'Aww, thank you!', 'Best part of my day.', 'Again! Again!'];
 const POKED = ['Hey! My eyes!', 'Ouch! I need those.', 'That’s my face, you know.', 'Now I have a fingerprint on my lens.'];
 

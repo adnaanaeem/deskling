@@ -81,11 +81,12 @@
       <label><span>Size</span><input type="range" name="size" min="0.5" max="2" step="0.05"></label>
       <label><span>Speech bubbles</span><input type="checkbox" name="bubbles"></label>
       <label><span>Show clones<small>One for each Claude Code session or helper that is working</small></span><input type="checkbox" name="clones"></label>
+      <label><span>Show what each clone is doing<small>Reads Claude Code’s logs on this computer. Puts file names, searches and websites on your screen, so turn it off before sharing it</small></span><input type="checkbox" name="thoughts"></label>
       <label><span>Hide while an app is full screen</span><input type="checkbox" name="hide_fullscreen"></label>
       <label><span>Start with Windows</span><input type="checkbox" name="autostart"></label>
     </fieldset>
     <fieldset><legend>Privacy</legend>
-      <p class="soft" style="margin-bottom:10px">Your activity stays in one file on this laptop. Muse never reads window titles, keystrokes or your screen.<span id="chat-note" hidden> The chat is separate: what you type there, and what it reads for you, goes to Anthropic through your Claude Code.</span></p>
+      <p class="soft" style="margin-bottom:10px">Your activity stays in one file on this laptop. Muse never reads window titles, keystrokes or your screen.<span id="chat-note" hidden> The chat is separate: what you type there, and what it reads for you, goes to Claude through your Claude Code.</span></p>
       <label><span>Pause monitoring</span><input type="checkbox" name="paused"></label>
       <div id="exclude"></div>
     </fieldset>

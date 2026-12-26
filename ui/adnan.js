@@ -18,6 +18,7 @@ const DOES = {
   poke: { pic: 'surprised', secs: 1.5, own: true, pose: u => ({ squash: 0.1 * bell(u / 0.25), y: -6 * bell((u - 0.1) / 0.3) }) },
   pat: { pic: 'love', secs: 2.4, own: true, pose: u => ({ squash: 0.04 * hold(u), tilt: Math.sin(u * 13) * 0.04 * hold(u) }) },
   wave: { pic: 'thumbs', secs: 2.4, own: true, pose: u => bounce(u, 1, 5) },
+  whip: { pic: 'cheer', secs: 2.4, pose: u => ({ y: -7 * bell((u - 0.5) / 0.16), squash: -0.04 * hold(u) }) },
   nod: { pic: 'doze', secs: 3.6, pose: u => ({ squash: 0.03 * hold(u) }) },
   shake: { pic: 'puzzled', secs: 1.6, own: true, pose: u => ({ tilt: Math.sin(u * 30) * 0.03 * hold(u, 0.1, 0.5) }) },
 };
@@ -54,6 +55,7 @@ class Adnan extends Moth {
     if (L >= 0.95) return 'doze';
     if (L >= 0.75) return 'rub';
     if (L >= 0.45) return 'chin';
+    if (this.boss && mode === 'work' && this.stand === 'hoodie') return 'arms'; // somebody has to supervise
     if (mode === 'work' && focus > 0.5) return ['laptop1', 'laptop2', 'laptop3'][turn(3)];
     return L >= 0.13 && this.stand === 'hoodie' ? 'arms' : this.stand;
   }
@@ -74,6 +76,7 @@ class Adnan extends Moth {
   unit(name) { return FITS.includes(name) ? TALL / PICS[name].h : UNIT; }
   get tall() { return this.now ? PICS[this.now].h * this.unit(this.now) : TALL; }
   get wide() { return this.now ? PICS[this.now].w * this.unit(this.now) : 100; }
+  fist(side) { return [side * 34, -112]; }
   /** Height of the eyes, for telling a poke in the eye from a pat on the head. */
   get headAt() {
     const p = PICS[this.now];

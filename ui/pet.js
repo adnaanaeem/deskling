@@ -1,7 +1,7 @@
 'use strict';
 // Connects the rig to the desktop: tracker state in, clicks and speech out.
 const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const { listen, emitTo } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
 
 const canvas = document.getElementById('c'), ctx = canvas.getContext('2d'), bubble = document.getElementById('say');
@@ -9,6 +9,7 @@ let muse = castMuse('adnan', 'hoodie');
 invoke('get_config').then(({ cfg }) => { muse = castMuse(cfg.character, cfg.outfit, muse); });
 const GROUND = 280 / 290; // feet, as a fraction of the window height
 let state = null, visible = true;
+let crew = { n: 0, left: true }, cracked = false;
 
 // ---- render loop: fast while something happens, slow while Muse only breathes ----
 let last = performance.now(), wait = 0, raf = 0, shape = '';
@@ -32,6 +33,12 @@ function frame(now) {
   ctx.clearRect(0, 0, w, h);
   ctx.setTransform(k, 0, 0, k, w / 2, h * GROUND);
   muse.draw(ctx, k);
+  if (muse.action?.name === 'whip') {
+    const { u } = muse.action, side = crew.left ? -1 : 1, [x, y] = muse.fist(side);
+    whip(ctx, u, [x, y + muse.out.y], side);
+    if (u >= CRACK && !cracked) emitTo('clones', 'crack');
+    cracked = u >= CRACK;
+  }
 
   const size = `${Math.round(muse.wide)} ${Math.round(muse.tall)}`;
   if (size !== shape) {
@@ -70,9 +77,25 @@ function say(text, { force = false, act } = {}) {
 }
 const joke = deck(JOKES), chat = deck(CHAT), touched = deck(TOUCHED), poked = deck(POKED);
 listen('joke', () => say(joke(), { force: true, act: 'giggle' }));
-let nextTeam = 0;
-listen('team', e => {
-  if (e.payload > 1 && Date.now() > nextTeam && say(`Team time! ${e.payload} of me are on it.`, { act: 'flutter' })) nextTeam = Date.now() + 3600e3;
+let nextTeam = 0, nextWhip = Infinity;
+const order = deck(BOSS);
+/** Shouts at the clones, in good spirits. */
+function boss() {
+  nextWhip = Date.now() + rand(5, 10) * 60e3;
+  if (!crew.n) return say('Where is everybody? I had a whole speech ready.', { force: true, act: 'shake' });
+  const quiet = quietUntil;
+  say(order(), { force: true, act: 'whip' });
+  quietUntil = quiet; // shouting does not use up his turn for reminders and jokes
+}
+listen('boss', boss);
+listen('team', ({ payload: now }) => {
+  if (now.n > 1 && now.n > crew.n && Date.now() > nextTeam && say(`Team time! ${now.n} of me are on it.`, { act: 'flutter' })) nextTeam = Date.now() + 3600e3;
+  if (!now.n) nextWhip = Infinity;
+  else if (!crew.n) nextWhip = Date.now() + rand(15, 40) * 1e3;
+  crew = now;
+  muse.boss = now.n > 0;
+  // Only while the user is there, he is awake, and nothing more important is being said.
+  if (Date.now() > nextWhip && state?.active && state.bubbles && state.level < 0.45 && !muse.action && !bubble.classList.contains('on')) boss();
 });
 listen('agent', e => {
   if (e.payload === 'ask') say('May I? Have a look at our chat.', { force: true, act: 'wave' });

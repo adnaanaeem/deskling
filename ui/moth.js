@@ -132,6 +132,8 @@ const ACTIONS = {
   poke: { secs: 1.5, pose: u => { const h = hold(u, 0.06, 0.35), after = hold((u - 0.35) / 0.65, 0.2, 0.7); return { lid: h, headY: 5 * h, squash: 0.08 * h, ant: -0.9 * h, slant: 0.8 * after, mouth: -0.7 * (h + after), blush: 0.4 * after, tilt: -0.06 * after }; } },
   pat: { secs: 2, pose: u => { const h = hold(u, 0.15, 0.75); return { smile: h, headY: 4 * h, tilt: Math.sin(u * 13) * 0.07 * h, blush: 0.6 * h, ant: -0.5 * h, mouth: 0.6 * h, wing: 0.15 * h }; } },
   wave: { secs: 2, pose: u => { const h = hold(u, 0.18, 0.8); return { armR: (0.95 + Math.sin(u * 30) * 0.16) * h, tilt: 0.07 * h, smile: 0.35 * h, mouth: 0.5 * h, ant: 0.3 * h, lid: -0.2 * h }; } },
+  /** The boss shouts and cracks the whip; whip.js draws the whip. */
+  whip: { secs: 2.4, pose: u => { const h = hold(u, 0.12, 0.85); return { armL: 0.9 * h, armR: 0.9 * h, open: 0.4 * h, slant: 0.7 * h, mouth: 0.5 * h, wing: 0.4 * h, y: -7 * bell((u - 0.5) / 0.16) }; } },
   /** Head sinks as if falling asleep, then jerks back up. */
   nod: { secs: 3.6, pose: u => { const d = u < 0.7 ? smooth(0, 0.7, u) : 1 - smooth(0.7, 0.76, u), up = bell((u - 0.72) / 0.28); return { headY: 13 * d - 3 * up, lid: 0.5 * d - 0.5 * up, ant: -0.3 * d + 0.7 * up, tilt: 0.09 * d }; } },
   /** Pulls an antenna down and cleans it. */
@@ -161,6 +163,8 @@ class Moth {
   /** Size on screen: for clicks, and to place the speech bubble above. */
   get tall() { return 172; }
   get wide() { return 150; }
+  /** The hand that holds the whip. */
+  fist(side) { return [side * 60, -97]; }
   /** Height of the middle of the face. */
   get headAt() { return mix(-99, -47, this.out.lie) + this.out.headY; }
   get busy() { return !!this.action || this.held > 0.02 || this.bits.some(b => b.kind !== 'z') || this.hover > 0.05; }

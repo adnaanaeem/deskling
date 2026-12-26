@@ -1,16 +1,16 @@
 //! Muse as a Claude agent: runs the user's own Claude Code and asks before every action.
 //! Also counts the helper agents that Claude Code is running, for the clones.
-use crate::win::Job;
+use crate::{doing, win::Job};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// Off in the public build: other people's Claude plans may not be used through an app like this.
+/// Off in the public build until its publisher has accepted Anthropic's Commercial Terms, which running Claude Code in a product needs.
 pub const ON: bool = cfg!(feature = "claude");
 /// Every tool Muse has. Each one also gets an "ask" rule, so nothing runs without the user's yes.
 const TOOLS: [&str; 10] =
@@ -21,6 +21,7 @@ actions one by one, so use as few as you can. If they say no, do not try another
 /// A helper that wrote nothing for this long is taken for dead: some never get marked as finished.
 const HELPER_SILENCE: Duration = Duration::from_secs(11 * 60);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NEW_CONSOLE: u32 = 0x10;
 
 /// What Claude Code says, turned into what the chat shows.
 #[derive(Default)]
@@ -56,6 +57,10 @@ impl Proto {
                 if self.asks.remove(id).is_some() {
                     ui.push(json!({ "k": "gone", "id": id }));
                 }
+            }
+            // Signed out, or a sign-in that is no longer accepted.
+            "assistant" if m["error"] == "authentication_failed" => {
+                ui.push(json!({ "k": "auth", "text": m["message"]["content"][0]["text"] }));
             }
             // What helpers say among themselves is not Muse talking.
             "assistant" if m["parent_tool_use_id"].is_null() => {
@@ -163,6 +168,9 @@ impl Agent {
                 }
                 let session = run.proto.session.clone();
                 i.session = session;
+                if ui.iter().any(|e| e["k"] == "auth") {
+                    i.run = None; // the next message starts with the new sign-in
+                }
                 ui
             };
             events.into_iter().for_each(&sink);
@@ -172,7 +180,7 @@ impl Agent {
             i.turn == turn && i.run.take().is_some()
         };
         if ended {
-            sink(json!({ "k": "done", "error": "Claude Code closed. Is it installed and signed in? Run `claude` in a terminal to check." }));
+            sink(json!({ "k": "done", "error": "Claude Code closed unexpectedly. If this keeps happening, run `claude update` in a terminal." }));
         }
     }
 
@@ -202,14 +210,26 @@ impl Agent {
     }
 }
 
-/// The Claude Code sessions and helper agents working on this computer now: the project folder's name for each.
+/// A Claude Code session or helper agent that is working now.
+#[derive(serde::Serialize)]
+pub struct Worker {
+    id: String,
+    /// The project folder's name.
+    name: String,
+    doing: Option<String>,
+    /// Steps of its plan: done, and in all.
+    steps: Option<(usize, usize)>,
+    percent: Option<u8>,
+}
+
+/// The Claude Code sessions and helper agents working on this computer now.
 /// `own` is Muse's own chat: that one is Muse, so only its helpers count.
 /// `dir` is Claude Code's own folder. Reads its list of open sessions, and the status files and file times
-/// of their helpers; never what they work on.
-pub fn workers(dir: &Path, own: Option<&str>, open: impl Fn(u32) -> bool) -> Vec<String> {
+/// of their helpers; what they work on only with `thoughts`.
+pub fn workers(dir: &Path, own: Option<&str>, thoughts: bool, open: impl Fn(u32) -> bool) -> Vec<Worker> {
     let list = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
     let projects = list(&dir.join("projects"));
-    let mut names = vec![];
+    let mut found = vec![];
     for f in list(&dir.join("sessions")) {
         // Named after the process. A crash leaves the file behind, hence the check.
         let pid = f.file_stem().and_then(|s| s.to_str()?.parse().ok());
@@ -219,50 +239,115 @@ pub fn workers(dir: &Path, own: Option<&str>, open: impl Fn(u32) -> bool) -> Vec
         let Some(v) = read(&f) else { continue };
         let Some(id) = v["sessionId"].as_str() else { continue };
         let busy = v["status"] == "busy" && Some(id) != own;
-        let helpers = projects.iter().flat_map(|p| list(&p.join(id).join("subagents"))).filter(|f| working(f).is_some());
         let cwd = v["cwd"].as_str().unwrap_or("");
         let name = Path::new(cwd).file_name().map_or(cwd.into(), |n| n.to_string_lossy());
-        names.extend(std::iter::repeat_n(name.to_string(), busy as usize + helpers.count()));
+        let worker = |id: &str, log: Option<PathBuf>| {
+            let (doing, steps) = log.filter(|_| thoughts).map(|l| doing::read(&l)).unwrap_or_default();
+            Worker { id: id.into(), name: name.to_string(), doing, steps, percent: None }
+        };
+        if busy {
+            let log = projects.iter().map(|p| p.join(format!("{id}.jsonl"))).find(|l| l.is_file());
+            let percent = if thoughts { doing::percent(&std::env::temp_dir().join("claude"), id) } else { None };
+            found.push(Worker { percent, ..worker(id, log) });
+        }
+        for f in projects.iter().flat_map(|p| list(&p.join(id).join("subagents"))) {
+            let Some(log) = working(&f) else { continue };
+            let mut w = worker(&f.to_string_lossy(), Some(log));
+            if thoughts && w.doing.is_none() {
+                w.doing = read(&f).and_then(|v| Some(v["description"].as_str()?.into()));
+            }
+            found.push(w);
+        }
     }
-    names
+    found
 }
 
 fn read(json: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(json).ok()?).ok()
 }
 
-/// Something, when this is the status file of a helper that is still working.
-fn working(status: &Path) -> Option<()> {
+/// The log of a helper, when this is the status file of one that is still working.
+fn working(status: &Path) -> Option<PathBuf> {
     let log = status.to_str()?.strip_suffix(".meta.json")?.to_string() + ".jsonl";
     // The log appears a moment after the status file.
-    let at = std::fs::metadata(log).or_else(|_| std::fs::metadata(status)).ok()?.modified().ok()?;
+    let at = std::fs::metadata(&log).or_else(|_| std::fs::metadata(status)).ok()?.modified().ok()?;
     let quiet = at.elapsed().unwrap_or_default() > HELPER_SILENCE;
-    (!quiet && read(status)?["finished"] != true).then_some(())
+    (!quiet && read(status)?["finished"] != true).then(|| log.into())
 }
 
-fn start(home: &Path, folder: &str, session: Option<&str>) -> Result<(Run, impl std::io::Read), String> {
-    let installed = home.join(".local").join("bin").join("claude.exe");
-    let mut c = Command::new(if installed.is_file() { installed.as_os_str() } else { "claude".as_ref() });
+/// Claude Code itself, as the user installed it and with their own sign-in. Used for everything, so that
+/// checking, signing in and chatting always mean the same account.
+fn claude(home: &Path) -> Command {
+    let npm = std::env::var_os("APPDATA").map(|d| Path::new(&d).join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"));
+    let known = [Some(home.join(".local/bin/claude.exe")), npm].into_iter().flatten().find(|p| p.is_file());
+    let mut c = Command::new(known.unwrap_or_else(|| "claude".into()));
+    let nested = std::env::var_os("CLAUDECODE").is_some();
+    for (k, _) in std::env::vars_os() {
+        if nested && of_session(&k.to_string_lossy()) {
+            c.env_remove(&k);
+        }
+    }
+    c
+}
+
+/// Belongs to a Claude session that Muse was started from. Otherwise such variables are the user's own sign-in.
+fn of_session(name: &str) -> bool {
+    let name = name.to_uppercase();
+    name.starts_with("CLAUDECODE") || name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE_CODE_") && name != "CLAUDE_CODE_GIT_BASH_PATH"
+}
+
+/// Whether Claude Code is here and signed in, and who pays. Never the user's name or email.
+pub fn status(home: &Path) -> Value {
+    match claude(home).args(["auth", "status"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => account(&o.stdout),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({ "state": "missing" }),
+        Err(_) => json!({ "state": "unknown" }),
+    }
+}
+
+fn account(out: &[u8]) -> Value {
+    let v: Value = serde_json::from_slice(out).unwrap_or_default();
+    match v["loggedIn"].as_bool() {
+        Some(true) => json!({ "state": "in", "method": v["authMethod"], "plan": v["subscriptionType"], "key": v["apiKeySource"] }),
+        Some(false) => json!({ "state": "out" }),
+        None => json!({ "state": "unknown" }), // an older Claude Code: just try
+    }
+}
+
+/// Opens Claude Code's own sign-in in its own window and waits until that closes. Muse sees nothing of it.
+pub fn login(home: &Path, api: bool) -> Result<(), String> {
+    let kind = if api { "--console" } else { "--claudeai" };
+    let run = claude(home).args(["auth", "login", kind]).creation_flags(CREATE_NEW_CONSOLE).status();
+    run.map(drop).map_err(|e| format!("I can't open Claude Code's sign-in: {e}"))
+}
+
+/// The parts of the user's Claude Code settings that say how to sign in.
+fn sign_in(settings: &Value) -> serde_json::Map<String, Value> {
+    let keys = ["env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh"];
+    keys.iter().filter_map(|k| Some((k.to_string(), settings.get(k)?.clone()))).collect()
+}
+
+/// Claude Code's own folder.
+pub fn folder(home: &Path) -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), Into::into)
+}
+
+fn start(home: &Path, dir: &str, session: Option<&str>) -> Result<(Run, impl std::io::Read), String> {
+    let mut c = claude(home);
     let ask: Vec<_> = TOOLS.iter().chain(&["Agent"]).collect();
+    let mut settings = sign_in(&read(&folder(home).join("settings.json")).unwrap_or_default());
+    settings.insert("permissions".into(), json!({ "ask": ask }));
     c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .args(["--permission-prompt-tool", "stdio", "--permission-mode", "default"])
         // No settings files: a rule in one could allow something without asking.
         .args(["--setting-sources", "", "--strict-mcp-config", "--tools", &TOOLS.join(",")])
-        .args(["--settings", &json!({ "permissions": { "ask": ask } }).to_string()])
+        .args(["--settings", &Value::Object(settings).to_string()])
         .args(["--append-system-prompt", VOICE]);
     if let Some(s) = session {
         c.args(["--resume", s]);
     }
-    // The user's own sign-in, never an API key that happens to be set, and no settings from a Claude session around us.
-    for (k, _) in std::env::vars_os() {
-        let name = k.to_string_lossy().to_uppercase();
-        let inherited = name.starts_with("CLAUDECODE") || name.starts_with("CLAUDE_CODE_") && name != "CLAUDE_CODE_GIT_BASH_PATH";
-        if inherited || name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN" {
-            c.env_remove(&k);
-        }
-    }
     let mut child = c
-        .current_dir(folder)
+        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -323,6 +408,28 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_sign_in_is_said_once_and_ends_the_run() {
+        let mut p = Proto::default();
+        let m = json!({ "type": "assistant", "error": "authentication_failed", "message": { "content": [{ "type": "text", "text": "Not logged in" }] } });
+        assert_eq!(p.line(&m.to_string()).0, [json!({ "k": "auth", "text": "Not logged in" })]);
+    }
+
+    #[test]
+    fn knows_the_account_but_not_who_it_is() {
+        assert_eq!(account(br#"{"loggedIn":false,"authMethod":"none"}"#), json!({ "state": "out" }));
+        let v = account(br#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro","email":"a@b.c","orgName":"x"}"#);
+        assert_eq!(v, json!({ "state": "in", "method": "claude.ai", "plan": "pro", "key": null }));
+        assert_eq!(account(b"error: unknown command")["state"], "unknown");
+    }
+
+    #[test]
+    fn takes_only_the_sign_in_from_settings() {
+        let s = sign_in(&json!({ "apiKeyHelper": "x", "env": { "A": "1" }, "permissions": { "allow": ["Bash"] }, "hooks": {} }));
+        assert_eq!(Value::Object(s), json!({ "apiKeyHelper": "x", "env": { "A": "1" } }));
+        assert!(of_session("CLAUDE_CODE_SESSION_ID") && of_session("ANTHROPIC_BASE_URL") && !of_session("CLAUDE_CODE_GIT_BASH_PATH") && !of_session("PATH"));
+    }
+
+    #[test]
     fn stays_busy_while_helpers_work() {
         let mut p = Proto::default();
         let done = r#"{"type":"result","is_error":false,"result":"x"}"#;
@@ -350,15 +457,18 @@ mod tests {
             }
         };
         put("open", "running", "{}", Some(5));
-        put("open", "starting", "{}", None);
+        put("open", "starting", r#"{"description":"Look at moths"}"#, None);
         put("open", "done", r#"{"finished":true}"#, Some(5));
         put("open", "lost", "{}", Some(3600));
         put("crashed", "a", "{}", Some(5));
         put("closed", "b", "{}", Some(5));
         put("muse", "c", "{}", Some(5));
-        let mut names = workers(&root, Some("muse"), |pid| pid != 2);
+        let all = workers(&root, Some("muse"), true, |pid| pid != 2);
+        assert!(workers(&root, Some("muse"), false, |_| true).iter().all(|w| w.doing.is_none()));
         let _ = std::fs::remove_dir_all(&root);
         // Two helpers and the other session; of Muse only the helper.
+        assert_eq!(all.iter().filter_map(|w| w.doing.as_deref()).collect::<Vec<_>>(), ["Look at moths"]);
+        let mut names: Vec<_> = all.into_iter().map(|w| w.name).collect();
         names.sort();
         assert_eq!(names, ["muse-app", "open-app", "open-app", "other-app"]);
     }
@@ -479,12 +589,12 @@ mod tests {
         let (tx, rx) = channel();
         let say = "Launch two general-purpose helpers in parallel, in the background. Each runs Bash 'sleep 8' and then says ok.";
         a.send(&home, dir.to_str().unwrap(), say, move |v| drop(tx.send(v))).unwrap();
-        let before = workers(&home.join(".claude"), a.session().as_deref(), crate::win::is_claude).len();
+        let before = workers(&home.join(".claude"), a.session().as_deref(), false, crate::win::is_claude).len();
         let (mut most, mut waited) = (0, false);
         let end = Instant::now() + Duration::from_secs(80);
         loop {
             assert!(Instant::now() < end, "never finished");
-            most = most.max(workers(&home.join(".claude"), a.session().as_deref(), crate::win::is_claude).len());
+            most = most.max(workers(&home.join(".claude"), a.session().as_deref(), false, crate::win::is_claude).len());
             let Ok(v) = rx.recv_timeout(Duration::from_millis(500)) else { continue };
             println!("{v}");
             if v["k"] == "ask" {

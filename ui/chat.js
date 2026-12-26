@@ -18,7 +18,7 @@ function add(node) {
   return node;
 }
 
-let busy = false, thinking = null;
+let last = '', busy = false, thinking = null;
 function setBusy(on, why = 'Thinking…') {
   busy = on;
   go.textContent = on ? 'Stop' : 'Send';
@@ -67,9 +67,55 @@ function close(id, result) {
 const closeAll = why => [...cards.keys()].forEach(id => close(id, why));
 const fail = e => { closeAll('Stopped'); setBusy(false); add(el('p', 'note', String(e))); };
 
+// ---- signing in: always in Claude Code's own window, never here ----
+const PLANS = { pro: 'Pro', max: 'Max', ultra: 'Ultra', team: 'Team', enterprise: 'Enterprise' };
+/** Set outside Claude Code's sign-in, so signing in there would not replace it. */
+const outside = s => ['oauth_token', 'third_party'].includes(s.method) || ['ANTHROPIC_API_KEY', 'apiKeyHelper'].includes(s.key);
+function pays(s) {
+  if (s.state !== 'in') return '';
+  if (s.method === 'claude.ai') return ` and counts towards your Claude ${PLANS[s.plan] ?? ''} plan`.replace('  ', ' ');
+  if (s.method === 'oauth_token') return ' and counts towards your Claude plan';
+  if (s.method === 'third_party') return ' and is billed by your cloud provider';
+  return ' and is billed to your Anthropic API account by use';
+}
+
+let sign = null;
+/** Shows what is missing, if anything. `refused` is what Claude said when it did not accept the sign-in. */
+async function check(refused) {
+  const s = await invoke('chat_status').catch(() => ({ state: 'unknown' }));
+  $('pays').textContent = pays(s);
+  sign?.remove(); sign = null;
+  if (!refused && s.state !== 'out' && s.state !== 'missing') return;
+  sign = el('section', 'ask sign');
+  const row = el('div', 'row');
+  const button = (name, act, main) => {
+    const b = el('button', main ? 'main' : '', name);
+    b.type = 'button';
+    b.onclick = () => { row.querySelectorAll('button').forEach(x => { x.disabled = true; }); act(); };
+    row.append(b);
+  };
+  const lines = (title, ...text) => sign.append(el('h2', '', title), ...text.map(t => el('p', '', t)));
+  if (s.state === 'missing') {
+    lines('I need Claude Code', 'I talk through Anthropic’s Claude Code, and it isn’t on this computer yet. Install it from this page, then come back:');
+    sign.append(el('code', '', 'https://code.claude.com/docs/en/setup'));
+    button('Check again', () => check(), true);
+  } else if (s.state === 'in' && outside(s)) {
+    lines('Claude didn’t accept your key', refused, `It is set outside Muse${s.key ? ` (${s.key})` : ''}. Correct it there, then start Muse again.`);
+  } else {
+    const go = api => invoke('chat_login', { api }).then(() => check(), e => { fail(e); check(); });
+    lines(s.state === 'in' ? 'Please sign in again' : 'Sign in to Claude Code', 'This opens Claude Code’s own sign-in in a new window and your browser. I never see your password or key.');
+    button('Claude plan', () => go(false), true);
+    button('API account', () => go(true));
+  }
+  sign.append(row);
+  add(sign);
+  sign.scrollIntoView({ block: 'nearest' });
+}
+
 listen('agent', ({ payload: e }) => {
   if (e.k === 'text') { add(el('p', 'muse', e.text)); if (busy) setBusy(true); }
   if (e.k === 'ask') ask(e);
+  if (e.k === 'auth') { closeAll('Stopped'); setBusy(false); text.value ||= last; check(e.text); }
   if (e.k === 'gone') close(e.id, 'No longer needed');
   if (e.k === 'done' && e.more) { if (!cards.size) setBusy(true, 'My helpers are still working…'); }
   else if (e.k === 'done') { closeAll('No longer needed'); setBusy(false); if (e.error) add(el('p', 'note', e.error)); }
@@ -87,15 +133,16 @@ $('form').addEventListener('submit', async ev => {
   const message = text.value.trim();
   if (!message) return;
   add(el('p', 'me', message)); log.scrollTop = log.scrollHeight;
-  text.value = '';
+  last = message; text.value = '';
   setBusy(true);
   localStorage.folder = folder.value = folder.value.trim();
-  invoke('chat_send', { folder: folder.value, text: message }).catch(fail);
+  invoke('chat_send', { folder: folder.value, text: message }).catch(e => { fail(e); check(); });
 });
 text.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) $('form').requestSubmit(); }
 });
 $('new').addEventListener('click', () => invoke('chat_stop', { forget: true }).then(() => location.reload(), fail));
 
+check();
 if (localStorage.folder) folder.value = localStorage.folder;
 else invoke('home').then(h => { folder.value = h; });
