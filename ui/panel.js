@@ -1,10 +1,12 @@
 'use strict';
 $('dash').onclick = () => invoke('show', { label: 'dash' });
 $('settings').onclick = () => invoke('show', { label: 'settings' }).then(() => closeWindow());
+$('chat').onclick = () => invoke('show', { label: 'chat' }).then(() => closeWindow());
 addEventListener('keydown', e => { if (e.key === 'Escape') closeWindow(); });
 
 every(5000, async () => {
-  const [s, { cfg }] = await Promise.all([invoke('get_stats'), invoke('get_config')]);
+  const [s, { cfg, chat }] = await Promise.all([invoke('get_stats'), invoke('get_config')]);
+  $('chat').hidden = !chat;
   [$('head').textContent, $('sub').textContent] = headline(s);
   meter($('meter'), s, cfg.stages);
   const app = name => s.apps.find(a => a.name === name)?.secs ?? 0;

@@ -68,6 +68,23 @@ function say(text, { force = false, act } = {}) {
   if (act) muse.play(act);
   return true;
 }
+const joke = deck(JOKES), chat = deck(CHAT), touched = deck(TOUCHED), poked = deck(POKED);
+listen('joke', () => say(joke(), { force: true, act: 'giggle' }));
+let nextTeam = 0;
+listen('team', e => {
+  if (e.payload > 1 && Date.now() > nextTeam && say(`Team time! ${e.payload} of me are on it.`, { act: 'flutter' })) nextTeam = Date.now() + 3600e3;
+});
+listen('agent', e => {
+  if (e.payload === 'ask') say('May I? Have a look at our chat.', { force: true, act: 'wave' });
+  if (e.payload === 'done') say('Done! It’s in our chat.', { force: true, act: 'hop' });
+});
+/** Small talk now and then while you work; reminders and greetings go first. */
+let nextChat = Date.now() + rand(15, 25) * 60e3;
+function chatter() {
+  if (Date.now() < nextChat) return;
+  const funny = Math.random() < 0.6;
+  if (say(funny ? joke() : chat(), { act: funny ? 'giggle' : 'wave' })) nextChat = Date.now() + rand(25, 45) * 60e3;
+}
 const span = secs => {
   const m = Math.round(secs / 60), h = Math.floor(m / 60);
   return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`;
@@ -121,6 +138,7 @@ function react(s, prev) {
   // One note per night: shift by 5 h so both sides of midnight are the same night.
   const id = new Date(now - 5 * 3600e3).toDateString();
   if (night && said.late !== id && say('It’s getting late. Don’t forget to rest.', { act: 'yawn' })) said.late = id;
+  chatter();
 }
 
 listen('state', e => {
@@ -145,6 +163,8 @@ function part(e) {
   if (y < headY - 22) return 'head';
   return 'body';
 }
+/** Talks back to a third of the touches, if speech bubbles are on. */
+function answer(line) { if (state?.bubbles && Math.random() < 0.35) say(line(), { force: true }); }
 addEventListener('pointerdown', e => { if (e.button === 0) down = { x: e.screenX, y: e.screenY, part: part(e) }; });
 addEventListener('pointermove', e => {
   if (down && Math.hypot(e.screenX - down.x, e.screenY - down.y) > 5) {
@@ -158,8 +178,8 @@ addEventListener('pointerup', e => {
   down = null;
   if (++clicks === 1) {
     // Touching the face answers at once; the panel waits to see if this is a double click.
-    if (where === 'eye') muse.play('poke');
-    if (where === 'head') { muse.play('pat'); muse.emit('heart', 3); }
+    if (where === 'eye') { muse.play('poke'); answer(poked); }
+    if (where === 'head') { muse.play('pat'); muse.emit('heart', 3); answer(touched); }
     timer = setTimeout(() => { clicks = 0; if (where === 'body') invoke('show', { label: 'panel' }); }, 260);
   } else {
     clearTimeout(timer); clicks = 0;

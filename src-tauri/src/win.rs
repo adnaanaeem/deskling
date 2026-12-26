@@ -1,11 +1,13 @@
 //! What Windows can tell us without hooks: idle time, the foreground program, the cursor.
 //! Window titles, keystrokes and screen contents are never read.
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
-use windows::core::{w, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -31,6 +33,11 @@ fn exe_path(pid: u32) -> Option<String> {
         ok.ok()?;
         Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
+}
+
+/// Is this process Claude Code? Process numbers get reused, so the name counts too.
+pub fn is_claude(pid: u32) -> bool {
+    exe_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\claude.exe"))
 }
 
 fn window_pid(hwnd: HWND) -> u32 {
@@ -132,6 +139,10 @@ pub fn window_rect(hwnd: HWND) -> RECT {
     r
 }
 
+pub fn is_front(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
 pub fn cursor() -> POINT {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
@@ -183,4 +194,21 @@ pub fn newest_transcript(dir: &Path) -> i64 {
         })
         .max()
         .unwrap_or(0)
+}
+
+/// Holds a program and everything it starts. All of it ends when this is dropped, or when Muse itself dies.
+pub struct Job(#[allow(dead_code)] OwnedHandle);
+
+impl Job {
+    pub fn holding(child: &std::process::Child) -> windows::core::Result<Job> {
+        unsafe {
+            let h = CreateJobObjectW(None, PCWSTR::null())?;
+            let job = Job(OwnedHandle::from_raw_handle(h.0));
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info as *const _ as _, size_of_val(&info) as u32)?;
+            AssignProcessToJobObject(h, HANDLE(child.as_raw_handle()))?;
+            Ok(job)
+        }
+    }
 }

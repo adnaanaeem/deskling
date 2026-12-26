@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agent;
 mod core;
 mod db;
 mod win;
 
+use agent::Agent;
 use chrono::{Days, Local, NaiveTime, TimeZone};
 use core::{is_coding, level, Config, Sample, Tracker, CHARACTERS, OUTFITS};
 use rusqlite::Connection;
@@ -12,7 +14,7 @@ use std::time::Duration;
 use tauri::menu::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
@@ -79,8 +81,9 @@ fn pet(app: &AppHandle) -> Option<WebviewWindow> {
 
 fn track(app: AppHandle) {
     let shared = app.state::<Shared>();
-    let transcripts = app.path().home_dir().map(|h| h.join(".claude").join("projects")).unwrap_or_default();
-    let mut code_at = 0;
+    let claude = app.path().home_dir().map(|h| h.join(".claude")).unwrap_or_default();
+    let transcripts = claude.join("projects");
+    let (mut code_at, mut before) = (0, 0);
     for n in 0u64.. {
         std::thread::sleep(Duration::from_secs(TICK as u64));
         let Some(hwnd) = pet(&app).and_then(|w| w.hwnd().ok()) else { continue };
@@ -122,7 +125,72 @@ fn track(app: AppHandle) {
             place_pet(&app, None);
         }
         apply_visibility(&app);
+        let looking = {
+            let i = shared.get();
+            i.cfg.clones && !i.cfg.paused && !i.covered && i.hidden_until <= t
+        };
+        let own = app.state::<Agent>().session();
+        let names = if looking { agent::workers(&claude, own.as_deref(), win::is_claude) } else { vec![] };
+        if names.len() > before {
+            let _ = app.emit_to("pet", "team", names.len());
+        }
+        show_clones(&app, &names, before == 0 || !looking);
+        before = names.len();
     }
+}
+
+/// One small copy of Muse per working Claude Code session or helper agent, in a click-through window beside the original.
+/// `gone` says that the copies have had time to wave goodbye.
+fn show_clones(app: &AppHandle, names: &[String], gone: bool) {
+    let window = app.get_webview_window("clones");
+    if names.is_empty() && (gone || window.is_none()) {
+        return drop(window.map(|w| w.destroy()));
+    }
+    if window.is_none() {
+        let built = WebviewWindowBuilder::new(app, "clones", WebviewUrl::App("clones.html".into()))
+            .additional_browser_args(BROWSER_ARGS)
+            .title("Muse")
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focusable(false)
+            .visible(false)
+            .build();
+        match built.and_then(|w| w.set_ignore_cursor_events(true).map(|_| w)) {
+            Ok(w) => {
+                place_clones(app);
+                let _ = w.show();
+            }
+            Err(e) => return eprintln!("could not show the clones: {e}"),
+        }
+    }
+    let left = place_clones(app);
+    let (character, outfit) = {
+        let shared = app.state::<Shared>();
+        let i = shared.get();
+        (i.cfg.character.clone(), i.cfg.outfit.clone())
+    };
+    let _ = app.emit_to("clones", "clones", json!({ "names": names, "left": left, "character": character, "outfit": outfit }));
+}
+
+/// Keeps the clones on the roomier side of Muse, on the same ground. Returns whether that is the left.
+fn place_clones(app: &AppHandle) -> bool {
+    let place = || {
+        let (w, p) = (app.get_webview_window("clones")?, pet(app)?);
+        let (pos, size, m) = (p.outer_position().ok()?, p.outer_size().ok()?, p.current_monitor().ok()??);
+        let (pw, ph) = (size.width as i32, size.height as i32);
+        // 2.1 by 0.5 times Muse's own window. Mirrors clones.js.
+        let (cw, ch) = (pw * 21 / 10, ph / 2);
+        let left = pos.x + pw / 2 > m.position().x + m.size().width as i32 / 2;
+        let x = if left { pos.x + pw / 8 - cw } else { pos.x + pw * 7 / 8 };
+        w.set_position(PhysicalPosition::new(x, pos.y + ph - ch)).ok()?;
+        w.set_size(PhysicalSize::new(cw as u32, ch as u32)).ok()?;
+        Some(left)
+    };
+    place().unwrap_or(true)
 }
 
 /// Lets clicks through everywhere except on Muse, and tells it where the cursor is.
@@ -244,6 +312,11 @@ fn open_window(app: &AppHandle, label: &'static str, hash: &'static str) {
                 .always_on_top(true)
                 .skip_taskbar(true)
                 .build()
+        } else if label == "chat" {
+            // Above the clones, so they never sit on the buttons.
+            let above = PET_H * app.state::<Shared>().get().cfg.size / 2.0;
+            let (x, y) = beside_pet(&app, 440.0, 660.0 + above);
+            b.title("Chat with Muse").inner_size(440.0, 660.0).min_inner_size(340.0, 420.0).position(x, y).build()
         } else {
             b.title("Muse").inner_size(980.0, 760.0).min_inner_size(560.0, 480.0).center().build()
         };
@@ -282,12 +355,18 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     };
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let check = |id: &str, text: &str, on| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
-    let menu = Menu::with_items(app, &[&item("dash", "Open dashboard")?, &item("settings", "Settings")?])?;
+    let menu = Menu::new(app)?;
+    if agent::ON {
+        menu.append(&item("chat", "Chat with Muse")?)?;
+    }
+    menu.append(&item("dash", "Open dashboard")?)?;
+    menu.append(&item("settings", "Settings")?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&check("pause", "Pause monitoring", paused)?)?;
     if hidden {
         menu.append(&item("show", "Show Muse")?)?;
     } else {
+        menu.append(&item("joke", "Tell me a joke")?)?;
         menu.append(&item("nap", "Hide for 30 minutes")?)?;
         menu.append(&item("hide", "Hide until I bring it back")?)?;
     }
@@ -319,6 +398,7 @@ fn refresh_tray(app: &AppHandle) {
 
 fn on_menu(app: &AppHandle, id: &str) {
     match id {
+        "chat" => open_window(app, "chat", ""),
         "dash" => open_window(app, "dash", ""),
         "settings" => open_window(app, "dash", "#settings"),
         "pause" => {
@@ -326,6 +406,9 @@ fn on_menu(app: &AppHandle, id: &str) {
             let mut i = shared.get();
             i.cfg.paused = !i.cfg.paused;
             flush(&mut i);
+        }
+        "joke" => {
+            let _ = app.emit_to("pet", "joke", ());
         }
         "show" => hide_for(app, 0),
         "nap" => hide_for(app, 1800),
@@ -355,7 +438,7 @@ fn get_stats(shared: State<Shared>) -> Value {
 
 #[tauri::command]
 fn get_config(app: AppHandle, shared: State<Shared>) -> Value {
-    json!({ "cfg": shared.get().cfg, "characters": CHARACTERS, "outfits": OUTFITS, "autostart": app.autolaunch().is_enabled().unwrap_or(false) })
+    json!({ "cfg": shared.get().cfg, "characters": CHARACTERS, "outfits": OUTFITS, "chat": agent::ON, "autostart": app.autolaunch().is_enabled().unwrap_or(false) })
 }
 
 #[tauri::command]
@@ -386,6 +469,7 @@ async fn show(app: AppHandle, label: String) {
     match label.as_str() {
         "panel" => open_window(&app, "panel", ""),
         "settings" => open_window(&app, "dash", "#settings"),
+        "chat" if agent::ON => open_window(&app, "chat", ""),
         _ => {
             if let Some(p) = app.get_webview_window("panel") {
                 let _ = p.destroy();
@@ -393,6 +477,43 @@ async fn show(app: AppHandle, label: String) {
             open_window(&app, "dash", "");
         }
     }
+}
+
+/// Only the chat window may talk to Claude or answer for the user.
+fn chat_only(w: &tauri::Window) -> Result<(), String> {
+    if agent::ON && w.label() == "chat" { Ok(()) } else { Err("Not available".into()) }
+}
+
+#[tauri::command]
+async fn chat_send(app: AppHandle, window: tauri::Window, agent: State<'_, Agent>, folder: String, text: String) -> Result<(), String> {
+    chat_only(&window)?;
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    agent.send(&home, &folder, &text, move |event| {
+        let _ = app.emit_to("chat", "agent", &event);
+        let looking = app.get_webview_window("chat").and_then(|w| w.hwnd().ok()).is_some_and(win::is_front);
+        if !looking && event["k"] != "text" && event["more"] != true {
+            let _ = app.emit_to("pet", "agent", &event["k"]);
+        }
+    })
+}
+
+#[tauri::command]
+async fn chat_answer(window: tauri::Window, agent: State<'_, Agent>, id: String, allow: bool) -> Result<(), String> {
+    chat_only(&window)?;
+    agent.answer(&id, allow)
+}
+
+/// Stops the work; `forget` also starts a new conversation.
+#[tauri::command]
+async fn chat_stop(window: tauri::Window, agent: State<'_, Agent>, forget: bool) -> Result<(), String> {
+    chat_only(&window)?;
+    if forget { agent.reset() } else { agent.stop() }
+    Ok(())
+}
+
+#[tauri::command]
+fn home(app: AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().home_dir().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -456,15 +577,19 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| hide_for(app, 0)))
         .plugin(tauri_plugin_autostart::init(Default::default(), None))
-        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, pet_menu])
+        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, pet_menu, home, chat_send, chat_answer, chat_stop])
+        .manage(Agent::default())
         .setup(setup)
         .on_window_event(|w, e| match (w.label(), e) {
             ("pet", WindowEvent::Moved(p)) => {
                 if let Some(s) = w.try_state::<Shared>() {
                     s.get().cfg.pos = Some((p.x, p.y));
                 }
+                place_clones(w.app_handle());
             }
             ("pet", WindowEvent::CloseRequested { api, .. }) => api.prevent_close(),
+            // Nobody is left to say yes or no.
+            ("chat", WindowEvent::Destroyed) => w.state::<Agent>().reset(),
             ("panel", WindowEvent::Focused(false)) => drop(w.destroy()),
             _ => {}
         })
