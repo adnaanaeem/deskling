@@ -18,7 +18,7 @@ It can be Adnan or a rosy maple moth: right-click it, or use Settings.
 
 ## Install
 
-Windows only; tested on Windows 11. Download `Muse_0.1.2_x64-setup.exe` from [Releases](../../releases/latest) and run it.
+Windows only; tested on Windows 11. Download `Muse_0.1.3_x64-setup.exe` from [Releases](../../releases/latest) and run it.
 It installs for your user only, adds Muse to the Start menu, and can be removed in Windows Settings > Apps.
 It is not signed, so Windows SmartScreen may warn about an unknown publisher.
 
@@ -45,6 +45,7 @@ Keep the project in a short path, or set `CARGO_TARGET_DIR` to one: the linker f
 | `art/cut.py` | Cuts his pictures out of the character sheets into `ui/adnan/`; run it after changing the art |
 | `src-tauri/src/agent.rs` | Finds working Claude Code sessions and helpers for the clones; runs the optional chat |
 | `src-tauri/src/doing.rs` | What a session is doing, from the end of its log, for the thought bubbles |
+| `src-tauri/installer.nsh` | Keeps “Start with Windows” on when an update uninstalls the old version first |
 | `ui/pet.js`, `ui/lines.js` | Desktop window: speech and touch; the jokes and small talk |
 | `ui/clones.*`, `ui/whip.js`, `ui/chat.*` | The clones; the boss's whip; the optional chat |
 | `ui/panel.*`, `ui/dash.*` | Compact panel, dashboard, settings |
