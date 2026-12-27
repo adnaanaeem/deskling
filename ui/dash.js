@@ -1,7 +1,7 @@
 'use strict';
 let stats = null;
 
-// ---- a live Muse in the header, in the same mood as the one on the desktop ----
+// ---- a live Deskling in the header, in the same mood as the one on the desktop ----
 let muse = castMuse('adnan', 'hoodie');
 const cv = $('muse'), cx = cv.getContext('2d');
 let last = 0;
@@ -77,7 +77,7 @@ async function refresh() {
   $('table').replaceChildren(head, body);
 
   const total = s.week.reduce((a, d) => a + d.active, 0);
-  $('busiest').textContent = total ? `Your busiest hour this week is ${topHour(s.week)}. ${dur(total)} active in seven days.` : 'Muse needs a little time to learn your rhythm.';
+  $('busiest').textContent = total ? `Your busiest hour this week is ${topHour(s.week)}. ${dur(total)} active in seven days.` : 'Deskling needs a little time to learn your rhythm.';
   const cells = [el('span')];
   for (let h = 0; h < 24; h++) cells.push(el('span', '', h % 6 ? '' : String(h)));
   for (const [i, d] of s.week.entries()) {
@@ -101,10 +101,12 @@ async function loadSettings() {
   for (const [k, list] of [['character', r.characters], ['outfit', r.outfits]]) f[k].replaceChildren(...list.map(([id, name]) => new Option(name, id, false, id === cfg[k])));
   f.outfit.disabled = cfg.character !== 'adnan';
   cfg.stages.forEach((m, i) => { f[`s${i}`].value = m; });
-  for (const k of ['rest_min', 'idle_secs', 'break_min', 'size']) f[k].value = cfg[k];
-  for (const k of ['bubbles', 'clones', 'thoughts', 'hide_fullscreen', 'paused']) f[k].checked = cfg[k];
+  for (const k of ['rest_min', 'idle_secs', 'break_min', 'size', 'videos']) f[k].value = cfg[k];
+  for (const k of ['bubbles', 'voice', 'clones', 'thoughts', 'hide_fullscreen', 'paused', 'daily', 'daily_claude']) f[k].checked = cfg[k];
   f.autostart.checked = r.autostart;
   $('chat-note').hidden = !r.chat;
+  $('daily-claude').hidden = !r.chat;
+  if (r.live) { $('live-get').hidden = true; $('live-note').textContent = 'Ready. Switch on Talk out loud to hear it'; }
   const seen = [...new Set([...cfg.excluded, ...(stats?.apps.map(a => a.name) ?? [])])].sort();
   $('exclude').replaceChildren(...seen.map((name, i) => {
     const l = el('label'), t = el('span', '', name), box = el('input');
@@ -120,7 +122,8 @@ form.onsubmit = async e => {
   const n = k => Math.round(Number(f[k].value));
   const next = {
     ...cfg, stages: [n('s0'), n('s1'), n('s2')], rest_min: n('rest_min'), idle_secs: n('idle_secs'), break_min: n('break_min'),
-    character: f.character.value, outfit: f.outfit.value, size: Number(f.size.value), bubbles: f.bubbles.checked, clones: f.clones.checked, thoughts: f.thoughts.checked, hide_fullscreen: f.hide_fullscreen.checked, paused: f.paused.checked,
+    character: f.character.value, outfit: f.outfit.value, size: Number(f.size.value), bubbles: f.bubbles.checked, voice: f.voice.checked, clones: f.clones.checked, thoughts: f.thoughts.checked, hide_fullscreen: f.hide_fullscreen.checked, paused: f.paused.checked,
+    daily: f.daily.checked, daily_claude: f.daily_claude.checked, videos: f.videos.value.trim().replace(/^"|"$/g, ''),
     excluded: [...form.querySelectorAll('[name=app]')].filter(b => !b.checked).map(b => b.value),
   };
   try {
@@ -131,6 +134,12 @@ form.onsubmit = async e => {
     $('saved').textContent = String(err);
   }
   await loadSettings(); // show what was really stored
+};
+$('live-get').onclick = async () => {
+  const b = $('live-get'), note = $('live-note');
+  b.disabled = true; note.textContent = 'Downloading. This takes a few minutes, and you can keep working';
+  try { await invoke('voice_install'); b.hidden = true; note.textContent = 'Ready. Switch on Talk out loud to hear it'; }
+  catch (err) { b.disabled = false; note.textContent = String(err); }
 };
 form.oninput = () => { $('saved').textContent = ''; f.outfit.disabled = f.character.value !== 'adnan'; };
 

@@ -30,8 +30,8 @@ function rows(target, list) {
 const feeling = level => level < 0.13 ? 'Fresh' : level < 0.45 ? 'A little tired' : level < 0.8 ? 'Sleepy' : 'Exhausted';
 
 function headline(s) {
-  if (!s.tracking) return ['Monitoring is paused', 'Muse has its eyes covered. Nothing is being recorded.'];
-  if (s.session.secs == null) return ['You’re on a break', `Muse feels ${feeling(s.level).toLowerCase()}.`];
+  if (!s.tracking) return ['Monitoring is paused', 'Deskling has its eyes covered. Nothing is being recorded.'];
+  if (s.session.secs == null) return ['You’re on a break', `Deskling feels ${feeling(s.level).toLowerCase()}.`];
   const next = s.too_long ? `That’s a long stretch. Take about ${s.break_len} min off.`
     : s.next_break < 60 ? `A good moment for a ${s.break_len} min break.`
     : `Next break in about ${dur(s.next_break)}.`;

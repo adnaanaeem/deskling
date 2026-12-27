@@ -3,6 +3,8 @@ mod agent;
 mod core;
 mod doing;
 mod db;
+mod day;
+mod voice;
 mod win;
 
 use agent::Agent;
@@ -23,22 +25,44 @@ use tauri_plugin_autostart::ManagerExt;
 const TICK: i64 = 2;
 /// Drawing one small character on the CPU takes half the power of waking the GPU, and 70 MB less memory.
 /// All windows must pass the same switches. The first one is Tauri's default, which this replaces.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu";
+// The autoplay policy lets Deskling talk before he was ever clicked.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --autoplay-policy=no-user-gesture-required";
 const PET_W: f64 = 240.0;
 const PET_H: f64 = 290.0;
 /// Where the feet are, as a fraction of the window height. Mirrors pet.js.
 const GROUND: f64 = 280.0 / 290.0;
 /// Width and height of the character as fractions of the window; pet.js reports each change of pose.
 static BODY: Mutex<(f64, f64)> = Mutex::new((0.4, 0.6));
+/// The speech bubble while it has buttons: left, top, right, bottom, as fractions of the window.
+static BUTTONS: Mutex<[f64; 4]> = Mutex::new([0.0; 4]);
+
+/// The daily update, from being prepared to being told.
+#[derive(Default)]
+struct Daily {
+    /// The day it was prepared for.
+    day: String,
+    lines: Vec<String>,
+    /// One recording per line, or nothing when the voice is off or missing.
+    sounds: Vec<Option<Vec<u8>>>,
+    ready: bool,
+    /// When it was ready.
+    made: i64,
+    /// Asked for from the menu: tell it as soon as it is ready.
+    asked: bool,
+    offered: bool,
+    /// Not before this time.
+    wait: i64,
+}
 
 struct Inner {
     cfg: Config,
     tracker: Tracker,
     db: Connection,
-    /// Muse is hidden until this time.
+    /// Deskling is hidden until this time.
     hidden_until: i64,
     /// Hidden by a full-screen app or the lock screen.
     covered: bool,
+    daily: Daily,
 }
 
 /// Never hold this lock while calling a window method: those wait for the main thread,
@@ -117,6 +141,7 @@ fn track(app: AppHandle) {
                 "today": tr.active_since(days()[6]),
                 "break_secs": cfg.break_min * 60,
                 "bubbles": cfg.bubbles,
+                "voice": cfg.voice,
                 "character": cfg.character,
                 "outfit": cfg.outfit,
             })
@@ -126,6 +151,7 @@ fn track(app: AppHandle) {
             place_pet(&app, None);
         }
         apply_visibility(&app);
+        daily(&app, false);
         let (looking, thoughts) = {
             let i = shared.get();
             (i.cfg.clones && !i.cfg.paused && !i.covered && i.hidden_until <= t, i.cfg.thoughts)
@@ -138,8 +164,8 @@ fn track(app: AppHandle) {
     }
 }
 
-/// One small copy of Muse per working Claude Code session or helper agent, in a click-through window beside the original.
-/// `gone` says that the copies have had time to wave goodbye. Returns whether they are on the left of Muse.
+/// One small copy of Deskling per working Claude Code session or helper agent, in a click-through window beside the original.
+/// `gone` says that the copies have had time to wave goodbye. Returns whether they are on the left of Deskling.
 fn show_clones(app: &AppHandle, crew: &[agent::Worker], gone: bool) -> bool {
     let window = app.get_webview_window("clones");
     if crew.is_empty() && (gone || window.is_none()) {
@@ -149,7 +175,7 @@ fn show_clones(app: &AppHandle, crew: &[agent::Worker], gone: bool) -> bool {
     if window.is_none() {
         let built = WebviewWindowBuilder::new(app, "clones", WebviewUrl::App("clones.html".into()))
             .additional_browser_args(BROWSER_ARGS)
-            .title("Muse")
+            .title("Deskling")
             .transparent(true)
             .decorations(false)
             .shadow(false)
@@ -197,13 +223,13 @@ fn overlap(a: [i32; 4], b: [i32; 4]) -> Option<[f64; 2]> {
     (b[0] < a[2] && b[2] > a[0] && b[1] < a[3] - edge && b[3] > a[1] + edge).then(|| [part(b[0]), part(b[2])])
 }
 
-/// Keeps the clones on the roomier side of Muse, on the same ground. Returns whether that is the left.
+/// Keeps the clones on the roomier side of Deskling, on the same ground. Returns whether that is the left.
 fn place_clones(app: &AppHandle) -> bool {
     let place = || {
         let (w, p) = (app.get_webview_window("clones")?, pet(app)?);
         let (pos, size, m) = (p.outer_position().ok()?, p.outer_size().ok()?, p.current_monitor().ok()??);
         let (pw, ph) = (size.width as i32, size.height as i32);
-        // 2.1 by 0.58 times Muse's own window. Mirrors clones.js.
+        // 2.1 by 0.58 times Deskling's own window. Mirrors clones.js.
         let (cw, ch) = (pw * 21 / 10, ph * 84 / 145);
         let left = pos.x + pw / 2 > m.position().x + m.size().width as i32 / 2;
         let x = if left { pos.x + pw / 8 - cw } else { pos.x + pw * 7 / 8 };
@@ -214,7 +240,7 @@ fn place_clones(app: &AppHandle) -> bool {
     place().unwrap_or(true)
 }
 
-/// Lets clicks through everywhere except on Muse, and tells it where the cursor is.
+/// Lets clicks through everywhere except on Deskling, and tells it where the cursor is.
 fn follow_cursor(app: AppHandle) {
     let mut last = (0, 0);
     let mut solid: Option<bool> = None;
@@ -241,6 +267,8 @@ fn follow_cursor(app: AppHandle) {
         let (bw, bh) = *BODY.lock().unwrap_or_else(|e| e.into_inner());
         // A box with round corners, standing on the ground.
         let over = ((x - 0.5) / (bw / 2.0)).powi(4) + ((y - GROUND + bh / 2.0) / (bh / 2.0)).powi(4) <= 1.0;
+        let b = *BUTTONS.lock().unwrap_or_else(|e| e.into_inner());
+        let over = over || (b[0]..b[2]).contains(&x) && (b[1]..b[3]).contains(&y);
         if solid != Some(over) && !(solid == Some(true) && win::mouse_down()) {
             if w.set_ignore_cursor_events(!over).is_ok() {
                 solid = Some(over);
@@ -248,6 +276,98 @@ fn follow_cursor(app: AppHandle) {
         }
         let _ = app.emit_to("pet", "cursor", json!({ "x": x, "y": y, "over": over }));
     }
+}
+
+fn voice_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path().app_local_data_dir().unwrap_or_default().join("voice")
+}
+
+/// Prepares the daily update once the user is back at work, and offers it after five minutes.
+fn daily(app: &AppHandle, asked: bool) {
+    let (day, t) = (day::today(Local::now()), now());
+    let shared = app.state::<Shared>();
+    let mut guard = shared.get();
+    let i = &mut *guard;
+    if asked {
+        // An update from this morning is old news: collect it again.
+        if i.daily.ready && t - i.daily.made > 3600 { i.daily = Daily::default(); }
+        (i.daily.asked, i.daily.offered, i.daily.wait) = (true, false, 0);
+        if !i.daily.ready {
+            let _ = app.emit_to("pet", "daily", json!({ "soon": true, "voice": i.cfg.voice && voice::installed(&voice_dir(app)) }));
+        }
+    } else if !i.cfg.daily || i.cfg.told == day {
+        if !i.daily.asked { return; }
+    }
+    let busy = if i.tracker.active { i.tracker.session_start(t, &i.cfg).map_or(0, |s| t - s) } else { 0 };
+    if i.daily.day != day && (i.daily.asked || busy >= 60) {
+        i.daily = Daily { day: day.clone(), asked: i.daily.asked, ..Daily::default() };
+        let app = app.clone();
+        std::thread::spawn(move || prepare(&app, day));
+    } else if i.daily.ready && !i.daily.offered && !i.covered && i.hidden_until <= t && t >= i.daily.wait && (i.daily.asked || busy >= 300) {
+        i.daily.offered = true;
+        let e = json!({ "ask": !i.daily.asked, "lines": i.daily.lines });
+        drop(guard);
+        let _ = app.emit_to("pet", "daily", e);
+    }
+}
+
+fn prepare(app: &AppHandle, today: String) {
+    let (cfg, yesterday) = {
+        let shared = app.state::<Shared>();
+        let i = shared.get();
+        (i.cfg.clone(), i.tracker.stats(now(), &days(), &i.cfg)["week"][5]["active"].as_f64().unwrap_or(0.0))
+    };
+    let at = Local::now();
+    let asked = (cfg.daily_claude && agent::ON).then(|| {
+        let (home, day) = (app.path().home_dir().unwrap_or_default(), at.format("%A %F").to_string());
+        std::thread::spawn(move || agent::daily(&home, &day))
+    });
+    let mut lines = vec![day::greeting(at)];
+    lines.extend(day::weather());
+    let mut news = asked.and_then(|a| a.join().ok()?).map(|v| day::from_claude(&v)).unwrap_or_default();
+    let last = if news.last().is_some_and(|l| l.starts_with("Something new")) { news.pop() } else { None };
+    lines.extend(news);
+    if !cfg.videos.is_empty() {
+        lines.extend(day::videos(std::path::Path::new(&cfg.videos), at));
+    }
+    lines.extend(day::work(yesterday));
+    lines.extend(last);
+    let dir = voice_dir(app);
+    let speak = cfg.voice && voice::installed(&dir);
+    let sounds = lines.iter().map(|l| speak.then(|| voice::make(&dir, l)).flatten()).collect();
+    let shared = app.state::<Shared>();
+    let mut i = shared.get();
+    if i.daily.day == today {
+        i.daily = Daily { lines, sounds, ready: true, made: now(), day: today, asked: i.daily.asked, offered: false, wait: i.daily.wait };
+    }
+}
+
+/// The user's answer to the offer: hear it now, later, or not today.
+#[tauri::command]
+fn daily_answer(shared: State<Shared>, answer: String) {
+    let mut i = shared.get();
+    if answer == "later" {
+        i.daily.offered = false;
+        i.daily.wait = now() + 1800;
+        return;
+    }
+    i.daily.asked = false;
+    i.cfg.told = day::today(Local::now());
+    flush(&mut i);
+}
+
+#[tauri::command]
+fn daily_sound(shared: State<Shared>, line: usize) -> Result<tauri::ipc::Response, String> {
+    let i = shared.get();
+    i.daily.sounds.get(line).cloned().flatten().map(tauri::ipc::Response::new).ok_or("no sound".into())
+}
+
+/// Downloads the voice for new sentences, after the user pressed the button that says so.
+#[tauri::command]
+async fn voice_install(app: AppHandle, window: tauri::Window) -> Result<(), String> {
+    if window.label() != "dash" { return Err("Not available".into()); }
+    let dir = voice_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || voice::install(&dir)).await.map_err(|e| e.to_string())?
 }
 
 fn apply_visibility(app: &AppHandle) {
@@ -269,7 +389,7 @@ fn hide_for(app: &AppHandle, secs: i64) {
     apply_visibility(app);
 }
 
-/// Put Muse at `pos`, or in the bottom right corner when that is off every screen.
+/// Put Deskling at `pos`, or in the bottom right corner when that is off every screen.
 fn place_pet(app: &AppHandle, pos: Option<(i32, i32)>) {
     let Some(w) = pet(app) else { return };
     let Ok(size) = w.outer_size() else { return };
@@ -298,7 +418,7 @@ fn resize_pet(app: &AppHandle, size: f64) {
     let scale = w.scale_factor().unwrap_or(1.0);
     let (nw, nh) = ((PET_W * size * scale) as i32, (PET_H * size * scale) as i32);
     let _ = w.set_size(LogicalSize::new(PET_W * size, PET_H * size));
-    // Grow from the feet, so Muse stays where it sits.
+    // Grow from the feet, so Deskling stays where it sits.
     let _ = w.set_position(PhysicalPosition::new(
         pos.x + (old.width as i32 - nw) / 2,
         pos.y + old.height as i32 - nh,
@@ -325,7 +445,7 @@ fn open_window(app: &AppHandle, label: &'static str, hash: &'static str) {
             const W: f64 = 330.0;
             const H: f64 = 720.0;
             let (x, y) = beside_pet(&app, W, H);
-            b.title("Muse")
+            b.title("Deskling")
                 .inner_size(W, H)
                 .position(x, y)
                 .decorations(false)
@@ -337,9 +457,9 @@ fn open_window(app: &AppHandle, label: &'static str, hash: &'static str) {
             // Above the clones, so they never sit on the buttons.
             let above = PET_H * app.state::<Shared>().get().cfg.size * 84.0 / 145.0;
             let (x, y) = beside_pet(&app, 440.0, 660.0 + above);
-            b.title("Chat with Muse").inner_size(440.0, 660.0).min_inner_size(340.0, 420.0).position(x, y).build()
+            b.title("Chat with Deskling").inner_size(440.0, 660.0).min_inner_size(340.0, 420.0).position(x, y).build()
         } else {
-            b.title("Muse").inner_size(980.0, 760.0).min_inner_size(560.0, 480.0).center().build()
+            b.title("Deskling").inner_size(980.0, 760.0).min_inner_size(560.0, 480.0).center().build()
         };
         match built {
             Ok(w) => drop(w.set_focus()),
@@ -348,7 +468,7 @@ fn open_window(app: &AppHandle, label: &'static str, hash: &'static str) {
     });
 }
 
-/// Logical position for a panel next to Muse, kept on the same screen.
+/// Logical position for a panel next to Deskling, kept on the same screen.
 fn beside_pet(app: &AppHandle, w: f64, h: f64) -> (f64, f64) {
     let place = || {
         let p = pet(app)?;
@@ -378,15 +498,16 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let check = |id: &str, text: &str, on| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
     let menu = Menu::new(app)?;
     if agent::ON {
-        menu.append(&item("chat", "Chat with Muse")?)?;
+        menu.append(&item("chat", "Chat with Deskling")?)?;
     }
     menu.append(&item("dash", "Open dashboard")?)?;
     menu.append(&item("settings", "Settings")?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&check("pause", "Pause monitoring", paused)?)?;
     if hidden {
-        menu.append(&item("show", "Show Muse")?)?;
+        menu.append(&item("show", "Show Deskling")?)?;
     } else {
+        menu.append(&item("daily", "My daily update")?)?;
         menu.append(&item("joke", "Tell me a joke")?)?;
         menu.append(&item("boss", "Crack the whip")?)?;
         menu.append(&item("nap", "Hide for 30 minutes")?)?;
@@ -408,12 +529,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         menu.append(&check(id, text, (size - s).abs() < 0.01)?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&item("quit", "Quit Muse")?)?;
+    menu.append(&item("quit", "Quit Deskling")?)?;
     Ok(menu)
 }
 
 fn refresh_tray(app: &AppHandle) {
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id("muse"), build_menu(app)) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("deskling"), build_menu(app)) {
         let _ = tray.set_menu(Some(menu));
     }
 }
@@ -432,6 +553,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "boss" => {
             let _ = app.emit_to("pet", "boss", ());
         }
+        "daily" => daily(app, true),
         "joke" => {
             let _ = app.emit_to("pet", "joke", ());
         }
@@ -463,7 +585,7 @@ fn get_stats(shared: State<Shared>) -> Value {
 
 #[tauri::command]
 fn get_config(app: AppHandle, shared: State<Shared>) -> Value {
-    json!({ "cfg": shared.get().cfg, "characters": CHARACTERS, "outfits": OUTFITS, "chat": agent::ON, "autostart": app.autolaunch().is_enabled().unwrap_or(false) })
+    json!({ "cfg": shared.get().cfg, "characters": CHARACTERS, "outfits": OUTFITS, "chat": agent::ON, "live": voice::installed(&voice_dir(&app)), "autostart": app.autolaunch().is_enabled().unwrap_or(false) })
 }
 
 #[tauri::command]
@@ -471,7 +593,7 @@ async fn set_config(app: AppHandle, cfg: Config, autostart: bool) -> Result<Conf
     let (cfg, resized) = {
         let shared = app.state::<Shared>();
         let mut i = shared.get();
-        let new = Config { pos: i.cfg.pos, ..cfg.sane() };
+        let new = Config { pos: i.cfg.pos, told: i.cfg.told.clone(), ..cfg.sane() };
         let resized = new.size != i.cfg.size;
         i.cfg = new.clone();
         db::save_config(&i.db, &new).map_err(|e| format!("Could not save settings: {e}"))?;
@@ -510,10 +632,10 @@ fn chat_only(w: &tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn chat_send(app: AppHandle, window: tauri::Window, agent: State<'_, Agent>, folder: String, text: String) -> Result<(), String> {
+async fn chat_send(app: AppHandle, window: tauri::Window, agent: State<'_, Agent>, folder: String, text: String, carry: Option<bool>) -> Result<bool, String> {
     chat_only(&window)?;
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    agent.send(&home, &folder, &text, move |event| {
+    agent.send(&home, &folder, &text, carry, move |event| {
         let _ = app.emit_to("chat", "agent", &event);
         let looking = app.get_webview_window("chat").and_then(|w| w.hwnd().ok()).is_some_and(win::is_front);
         if !looking && event["k"] != "text" && event["more"] != true {
@@ -562,6 +684,11 @@ fn set_body(w: f64, h: f64) {
 }
 
 #[tauri::command]
+fn set_buttons(area: [f64; 4]) {
+    *BUTTONS.lock().unwrap_or_else(|e| e.into_inner()) = area;
+}
+
+#[tauri::command]
 fn pet_menu(app: AppHandle, window: tauri::Window) -> Result<(), String> {
     build_menu(&app).and_then(|m| m.popup(window)).map_err(|e| e.to_string())
 }
@@ -569,17 +696,18 @@ fn pet_menu(app: AppHandle, window: tauri::Window) -> Result<(), String> {
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&dir)?;
+    // Until 0.1.5 the app was called Muse. The file and the identifier keep that name, so nobody loses their data.
     let conn = db::open(&dir.join("muse.db"))?;
     let cfg = db::load_config(&conn);
     let (spans, next_id) = db::load(&conn, now() - 8 * 86400)?;
     let (size, pos) = (cfg.size, cfg.pos);
     let tracker = Tracker { spans, next_id, ..Default::default() };
-    app.manage(Shared(Mutex::new(Inner { cfg, tracker, db: conn, hidden_until: 0, covered: false })));
+    app.manage(Shared(Mutex::new(Inner { cfg, tracker, db: conn, hidden_until: 0, covered: false, daily: Daily::default() })));
 
     let handle = app.handle().clone();
     WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("pet.html".into()))
         .additional_browser_args(BROWSER_ARGS)
-        .title("Muse")
+        .title("Deskling")
         .inner_size(PET_W * size, PET_H * size)
         .transparent(true)
         .decorations(false)
@@ -592,9 +720,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     place_pet(&handle, pos);
 
-    TrayIconBuilder::with_id("muse")
+    TrayIconBuilder::with_id("deskling")
         .icon(app.default_window_icon().ok_or("missing icon")?.clone())
-        .tooltip("Muse")
+        .tooltip("Deskling")
         .menu(&build_menu(&handle)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
@@ -617,7 +745,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| hide_for(app, 0)))
         .plugin(tauri_plugin_autostart::init(Default::default(), None))
-        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, pet_menu, home, chat_send, chat_answer, chat_stop, chat_status, chat_login])
+        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, set_buttons, daily_answer, daily_sound, voice_install, pet_menu, home, chat_send, chat_answer, chat_stop, chat_status, chat_login])
         .manage(Agent::default())
         .setup(setup)
         .on_window_event(|w, e| match (w.label(), e) {
@@ -634,9 +762,9 @@ fn main() {
             _ => {}
         })
         .build(tauri::generate_context!())
-        .expect("Muse could not start")
+        .expect("Deskling could not start")
         .run(|app, e| match e {
-            // Closing the dashboard must not quit Muse; only an explicit quit carries a code.
+            // Closing the dashboard must not quit Deskling; only an explicit quit carries a code.
             RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
             RunEvent::Exit => flush(&mut app.state::<Shared>().get()),
             _ => {}

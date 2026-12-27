@@ -11,7 +11,7 @@ const GROUND = 280 / 290; // feet, as a fraction of the window height
 let state = null, visible = true;
 let crew = { n: 0, left: true }, cracked = false;
 
-// ---- render loop: fast while something happens, slow while Muse only breathes ----
+// ---- render loop: fast while something happens, slow while Deskling only breathes ----
 let last = performance.now(), wait = 0, raf = 0, shape = '';
 function next() { raf = requestAnimationFrame(frame); }
 function frame(now) {
@@ -20,6 +20,7 @@ function frame(now) {
   if (muse.busy) next();
   else wait = setTimeout(next, muse.mood.mode === 'sleep' || muse.mood.mode === 'paused' ? 90 : 42);
   const dt = Math.min(0.1, (now - last) / 1000);
+  listenToVoice(dt);
   last = now;
   muse.update(dt);
 
@@ -52,6 +53,7 @@ next();
 listen('visible', e => {
   if (e.payload && !visible) { visible = true; last = performance.now(); clearTimeout(wait); cancelAnimationFrame(raf); next(); muse.play('hop'); }
   visible = e.payload;
+  if (!visible) { endDaily('later'); voice?.pause(); audio?.suspend(); }
 });
 
 listen('cursor', e => {
@@ -64,17 +66,119 @@ listen('cursor', e => {
 // ---- speech ----
 const pick = list => list[Math.floor(Math.random() * list.length)];
 let hush = 0, quietUntil = 0;
-function say(text, { force = false, act } = {}) {
+let voice = null, audio = null, ear = null, wave = null;
+/** Opens his mouth as far as the voice is loud right now. */
+function listenToVoice(dt) {
+  muse.talking = !!voice && !voice.paused && !voice.ended;
+  let loud = 0;
+  if (muse.talking && ear) {
+    ear.getFloatTimeDomainData(wave);
+    loud = clamp((Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) - 0.015) * 6);
+  }
+  muse.voice = mix(muse.voice ?? 0, loud, Math.min(1, dt * (loud > muse.voice ? 30 : 16)));
+  if (!muse.talking && muse.voice < 0.02) muse.voice = 0;
+}
+/** Plays the recording of a line, made by art/voice.py. A line without one stays silent. */
+function speak(text, after) { sound(`voice/${text.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}.ogg`, after); }
+function sound(src, after = () => {}) {
+  if (!visible) return after();
+  voice?.pause();
+  voice = new Audio(src);
+  if (!audio) {
+    audio = new AudioContext();
+    ear = audio.createAnalyser(); ear.fftSize = 1024; ear.connect(audio.destination);
+    wave = new Float32Array(ear.fftSize);
+  }
+  audio.createMediaElementSource(voice).connect(ear);
+  const mine = voice;
+  voice.onended = () => { if (voice === mine) audio.suspend(); after(); };
+  audio.resume().then(() => mine.play()).then(() => { clearTimeout(wait); cancelAnimationFrame(raf); next(); }).catch(after);
+}
+/** Slides the bubble back onto the screen when Deskling stands at its edge. */
+async function fit() {
+  const [at, screen] = await Promise.all([win.outerPosition(), window.__TAURI__.window.currentMonitor()]);
+  if (!screen) return;
+  const left = Math.max(0, (screen.position.x - at.x) / devicePixelRatio);
+  const right = Math.min(innerWidth, (screen.position.x + screen.size.width - at.x) / devicePixelRatio);
+  bubble.style.maxWidth = `${(right - left) * 0.92}px`;
+  const half = bubble.offsetWidth / 2 + 4, mid = innerWidth / 2;
+  bubble.style.setProperty('--x', `${clamp(mid, left + half, right - half) - mid}px`);
+}
+function say(text, { force = false, act, aloud = text } = {}) {
   const now = Date.now();
+  if (daily) return false;
   if (!force && (!state?.bubbles || now < quietUntil)) return false;
   quietUntil = now + 8 * 60e3; // at most one remark every 8 minutes
   bubble.textContent = text;
+  fit();
   bubble.classList.add('on');
   clearTimeout(hush);
   hush = setTimeout(() => bubble.classList.remove('on'), 3200 + text.length * 65);
-  if (act) muse.play(act);
+  // Out loud, he tells the joke first and laughs after it.
+  const laugh = state?.voice && act === 'giggle';
+  if (act && !laugh) muse.play(act); else if (laugh) muse.action = null;
+  if (state?.voice) speak(aloud, laugh ? () => muse.play(act) : undefined);
   return true;
 }
+
+// ---- the daily update ----
+let daily = null; // the bubble belongs to it while this is set
+/** Shows a bubble with buttons, and makes it clickable: elsewhere clicks go through to the desktop. */
+async function ask(text, buttons, small) {
+  clearTimeout(hush);
+  const row = document.createElement('div');
+  row.className = small ? 'x' : 'row';
+  row.append(...buttons.map(([name, act, label]) => {
+    const b = document.createElement('button');
+    b.textContent = name; b.onclick = act; if (label) b.ariaLabel = b.title = label;
+    return b;
+  }));
+  bubble.replaceChildren(text, row);
+  await fit();
+  bubble.classList.add('on');
+  setTimeout(() => {
+    if (!daily) return;
+    const r = bubble.getBoundingClientRect();
+    invoke('set_buttons', { area: [r.left / innerWidth, r.top / innerHeight, r.right / innerWidth, r.bottom / innerHeight] });
+  }, 350); // after it has popped up
+}
+function endDaily(answer) {
+  if (!daily) return;
+  clearTimeout(daily.timer);
+  daily = null;
+  voice?.pause();
+  bubble.classList.remove('on');
+  invoke('set_buttons', { area: [0, 0, 0, 0] });
+  if (answer) invoke('daily_answer', { answer });
+}
+async function tell(lines) {
+  const me = daily = {};
+  invoke('daily_answer', { answer: 'now' });
+  for (const [i, line] of lines.entries()) {
+    await ask(line, [['×', () => endDaily(), 'Stop']], true);
+    const bytes = state?.voice ? await invoke('daily_sound', { line: i }).catch(() => null) : null;
+    if (daily !== me) return;
+    const url = bytes && URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    const read = new Promise(done => { me.timer = setTimeout(done, url ? 1200 : 1800 + line.length * 65); });
+    if (url) await Promise.race([new Promise(done => sound(url, done)), new Promise(done => setTimeout(done, 40e3))]);
+    await read;
+    if (url) URL.revokeObjectURL(url);
+    if (daily !== me) return;
+  }
+  endDaily();
+  muse.play('wave');
+}
+listen('daily', ({ payload: d }) => {
+  if (d.soon) { endDaily(); say(d.voice ? 'I’m preparing your day. Give me a few minutes.' : 'One moment, I’m collecting your day.', { force: true, act: 'wave' }); return; }
+  if (daily && d.ask) return;
+  endDaily();
+  if (!d.ask) { tell(d.lines); return; }
+  // Silent until the user says yes: they may be in a meeting.
+  daily = {};
+  muse.play('wave');
+  ask('Ready for your daily update?', [['Yes', () => { clearTimeout(daily.timer); tell(d.lines); }], ['Later', () => endDaily('later'), 'Ask again in 30 minutes'], ['Not today', () => endDaily('skip')]]);
+  daily.timer = setTimeout(() => endDaily('later'), 60e3);
+});
 const joke = deck(JOKES), chat = deck(CHAT), touched = deck(TOUCHED), poked = deck(POKED);
 listen('joke', () => say(joke(), { force: true, act: 'giggle' }));
 let nextTeam = 0, nextWhip = Infinity;
@@ -89,7 +193,7 @@ function boss() {
 }
 listen('boss', boss);
 listen('team', ({ payload: now }) => {
-  if (now.n > 1 && now.n > crew.n && Date.now() > nextTeam && say(`Team time! ${now.n} of me are on it.`, { act: 'flutter' })) nextTeam = Date.now() + 3600e3;
+  if (now.n > 1 && now.n > crew.n && Date.now() > nextTeam && say(`Team time! ${now.n} of me are on it.`, { act: 'flutter', aloud: 'Team time! All of me are on it.' })) nextTeam = Date.now() + 3600e3;
   if (!now.n) nextWhip = Infinity;
   else if (!crew.n) nextWhip = Date.now() + rand(15, 40) * 1e3;
   crew = now;
@@ -129,11 +233,11 @@ function react(s, prev) {
   }
   if (gone >= s.break_secs) {
     said.stage = s.stages.filter(m => s.strain >= m).length;
-    const line = prev.lastSession >= 5400
+    const long = prev.lastSession >= 5400, line = long
       ? `${span(prev.lastSession)} in one go! That was solid work.`
       : pick(['Welcome back! I missed you.', 'You’re back! I feel better too.', 'There you are! Nice break?']);
     quietUntil = 0;
-    if (!say(line, { act: gone > 1800 ? 'flutter' : 'hop' })) muse.play('hop');
+    if (!say(line, { act: gone > 1800 ? 'flutter' : 'hop', aloud: long ? 'All that in one go! That was solid work.' : line })) muse.play('hop');
     return;
   }
   const stage = s.stages.filter(m => s.strain >= m).length;
@@ -155,7 +259,7 @@ function react(s, prev) {
   const hours = Math.floor(s.today / 3600);
   if (hours > said.hours) {
     said.hours = hours;
-    if (hours === 4 || hours === 7) { say(`You’ve been super productive today! ${hours} hours so far.`, { act: 'flutter' }); return; }
+    if (hours === 4 || hours === 7) { say(`You’ve been super productive today! ${hours} hours so far.`, { act: 'flutter', aloud: 'You’ve been super productive today!' }); return; }
   }
   const night = now.getHours() >= 23 || now.getHours() < 5;
   // One note per night: shift by 5 h so both sides of midnight are the same night.
@@ -178,7 +282,7 @@ listen('state', e => {
 
 // ---- touch ----
 let down = null, clicks = 0, timer = 0;
-/** Where on Muse was the click? In rig units. */
+/** Where on Deskling was the click? In rig units. */
 function part(e) {
   const k = innerWidth / 240, x = e.clientX / k - 120, y = e.clientY / k - GROUND * 290;
   const headY = muse.headAt;
@@ -188,7 +292,7 @@ function part(e) {
 }
 /** Talks back to a third of the touches, if speech bubbles are on. */
 function answer(line) { if (state?.bubbles && Math.random() < 0.35) say(line(), { force: true }); }
-addEventListener('pointerdown', e => { if (e.button === 0) down = { x: e.screenX, y: e.screenY, part: part(e) }; });
+addEventListener('pointerdown', e => { if (e.button === 0 && !bubble.contains(e.target)) down = { x: e.screenX, y: e.screenY, part: part(e) }; });
 addEventListener('pointermove', e => {
   if (down && Math.hypot(e.screenX - down.x, e.screenY - down.y) > 5) {
     down = null;

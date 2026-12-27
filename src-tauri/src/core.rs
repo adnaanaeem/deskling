@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A longer poll gap than this means the laptop slept or Muse was not running.
+/// A longer poll gap than this means the laptop slept or Deskling was not running.
 const MAX_TICK_GAP: i64 = 30;
 /// Longer absences are "gone", not a break, so a night does not ruin the averages.
 const MAX_BREAK: i64 = 3 * 3600;
@@ -23,7 +23,7 @@ pub const OUTFITS: [(&str, &str); 14] = [
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Minutes of strain at which Muse gets slightly tired, sleepy, exhausted.
+    /// Minutes of strain at which Deskling gets slightly tired, sleepy, exhausted.
     pub stages: [i64; 3],
     /// Minutes of rest that recover fully from "sleepy".
     pub rest_min: i64,
@@ -36,6 +36,15 @@ pub struct Config {
     pub clones: bool,
     /// Show what each of them is doing. Reads the logs of Claude Code, so off until the user wants it.
     pub thoughts: bool,
+    pub voice: bool,
+    /// The daily update: weather, videos, work time.
+    pub daily: bool,
+    /// Also ask Claude, once a day, for today's calendar and something new.
+    pub daily_claude: bool,
+    /// Folder of the video project to look at, or empty.
+    pub videos: String,
+    /// The day of the last update that was told or skipped.
+    pub told: String,
     pub hide_fullscreen: bool,
     pub character: String,
     pub outfit: String,
@@ -55,6 +64,11 @@ impl Default for Config {
             bubbles: true,
             clones: true,
             thoughts: false,
+            voice: false,
+            daily: false,
+            daily_claude: false,
+            videos: String::new(),
+            told: String::new(),
             hide_fullscreen: true,
             character: CHARACTERS[0].0.into(),
             outfit: OUTFITS[0].0.into(),

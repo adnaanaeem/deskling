@@ -22,11 +22,22 @@ const DOES = {
   nod: { pic: 'doze', secs: 3.6, pose: u => ({ squash: 0.03 * hold(u) }) },
   shake: { pic: 'puzzled', secs: 1.6, own: true, pose: u => ({ tilt: Math.sin(u * 30) * 0.03 * hold(u, 0.1, 0.5) }) },
 };
+/** Where the closed lips are in each picture: [x, y, slope]. Pictures without an entry already have an open mouth, or none. */
+const LIPS = {
+  hoodie: [122, 183, 0], arms: [134, 178, -0.06], thinking: [156, 179, -0.2], thumbs: [139, 177, -0.13], laptop1: [125, 178, 0],
+  laptop2: [148, 190, 0], laptop3: [133, 189, -0.04], coffee: [135, 170, -0.16], phone: [133, 170, -0.12], music: [148, 158, -0.2],
+  chin: [138, 170, -0.17], puzzled: [127, 161, -0.13], shirt: [104, 185, 0], casual: [96, 121, -0.08], office: [99, 117, -0.08],
+  formal: [96, 120, -0.1], tech: [101, 123, -0.08], winter: [100, 121, -0.08], traditional: [99, 118, -0.12], workout: [100, 118, -0.12],
+  home: [100, 117, -0.12], gaming: [97, 116, -0.04], headphones: [155, 238, 0], watch: [155, 228, 0],
+};
+const LAUGH = { cheer: [138, 161, 62, 25] }; // an open mouth that closes while he talks: [x of its middle, top, width, height]
+const GESTURES = ['thumbs', 'cheer', 'thinking', 'arms'];
 const PASTIMES = ['coffee', 'reading', 'phone', 'music', 'snack', 'gaming1', 'thinking'];
 
 class Adnan extends Moth {
   constructor() {
     super();
+    this.talking = false; this.voice = 0; // voice: how far his mouth is open, 0..1, from the sound
     this.scaled = {}; this.now = null; this.was = null; this.fade = 1;
     this.wear('hoodie');
   }
@@ -40,7 +51,7 @@ class Adnan extends Moth {
   }
 
   /** A pastime is a held picture, not a movement, so it does not need the fast frame rate. */
-  get busy() { return this.fade < 1 || this.blink.u < 1 || (this.action?.name !== 'preen' && super.busy) || this.held > 0.02 || this.hover > 0.05; }
+  get busy() { return this.talking || this.fade < 1 || this.blink.u < 1 || (this.action?.name !== 'preen' && super.busy) || this.held > 0.02 || this.hover > 0.05; }
   mote() { return null; }
 
   /** The picture for this moment. */
@@ -48,6 +59,7 @@ class Adnan extends Moth {
     const { level: L, mode, focus } = this.mood, a = this.action;
     if (this.held > 0.1) return this.stand === 'hoodie' ? 'surprised' : this.stand;
     if (a) return a.own && this.stand !== 'hoodie' ? this.stand : a.pic;
+    if (this.talking && this.stand === 'hoodie' && L < 0.45) return GESTURES[Math.floor(this.time / 1.4) % GESTURES.length];
     if (mode === 'sleep') return 'nap';
     if (mode === 'paused') return this.stand;
     const turn = n => Math.floor(this.time / 45) % n; // changes now and then
@@ -113,8 +125,8 @@ class Adnan extends Moth {
     const breathe = Math.sin(this.breath) * mix(0.009, 0.016, this.mood.level), pop = this.fade < 1 ? 0.05 * bell(this.fade) : 0;
     c.transform(1, 0, -this.gaze.x * 0.028 - Math.sin(this.time * 0.8) * 0.008, 1, 0, 0);
     // Only what the action adds: Moth's own tired posture is already in the pictures.
-    c.rotate(o.tilt * 0.5);
-    const sq = clamp(o.squash - this.p.squash - breathe + pop, -0.2, 0.2);
+    c.rotate(o.tilt * 0.5 + (this.talking ? Math.sin(this.time * 5) * 0.012 : 0));
+    const sq = clamp(o.squash - this.voice * 0.018 - this.p.squash - breathe + pop, -0.2, 0.2);
     c.scale(1 + sq * 0.5, 1 - sq);
 
     if (this.was && this.fade < 1) {
@@ -127,9 +139,36 @@ class Adnan extends Moth {
     c.save(); c.translate(0, -Math.max(0, this.tall - 135)); this.sparks(c); c.restore();
   }
 
+  /** Bends the picture around the lips, column by column: the jaw goes down and an open mouth shows, or a laugh closes. */
+  speak(c, name, still, k, w, h) {
+    const lips = LIPS[name], laugh = LAUGH[name];
+    if (!lips && !laugh) return;
+    const size = lips ? PICS[name].h / (FITS.includes(name) ? TALL / UNIT : PICS[name].h) : 1; // bigger pictures have bigger mouths
+    const [mx, my, slope] = lips ?? [laugh[0], laugh[1], -0.2], half = laugh ? laugh[2] / 2 + 6 : 17 * size, tall = laugh ? laugh[3] : 0;
+    const jaw = laugh ? 16 : 34 * size, drop = laugh ? -tall * 0.65 * (1 - this.voice) : 13 * size * this.voice;
+    const px = still.width / PICS[name].w, step = 1 / px;
+    c.save(); c.translate(-w / 2, -h); c.scale(k, k);
+    const gap = x => drop * Math.sqrt(Math.max(0, 1 - ((x - mx) / half) ** 2)), top = x => my + (x - mx) * slope;
+    for (let x = mx - half; x < mx + half; x += step) {
+      const y = top(x), g = gap(x), below = y + tall, end = below + jaw, wide = step * 1.5; // overlap hides the seams
+      if (tall) c.drawImage(still, x * px, y * px, 1, tall * px, x, y, wide, tall + g);
+      c.drawImage(still, x * px, below * px, 1, jaw * px, x, below + g, wide, end - below - g);
+    }
+    if (lips && drop > 0.4) {
+      const edge = (from, to, y) => { for (let i = 0; i <= 12; i++) { const x = from + (to - from) * i / 12; c.lineTo(x, y(x)); } };
+      c.beginPath(); edge(mx - half, mx + half, top); edge(mx + half, mx - half, x => top(x) + gap(x)); c.closePath();
+      c.fillStyle = '#3a0d12'; c.fill(); c.clip();
+      c.fillStyle = '#c8433c'; c.beginPath(); c.ellipse(mx, my + drop * 1.05, half * 0.6, drop * 0.42, 0, 0, 7); c.fill();
+      c.fillStyle = '#fff6ee'; c.beginPath(); c.ellipse(mx, my, half * 0.72, drop * 0.24, Math.atan(slope), 0, 7); c.fill();
+    }
+    c.restore();
+  }
+
   one(c, name, scale) {
     const p = PICS[name], k = this.unit(name), w = p.w * k, h = p.h * k;
-    c.drawImage(this.still(name, w, h, scale), -w / 2, -h, w, h);
+    const still = this.still(name, w, h, scale);
+    c.drawImage(still, -w / 2, -h, w, h);
+    if (this.talking) this.speak(c, name, still, k, w, h);
     if (!p.shut) return;
     const shut = this.mood.mode === 'paused' ? 1 : this.blink.u < 1 ? smooth(0.1, 0.7, bell(this.blink.u)) : 0;
     if (shut < 0.02) return;

@@ -1,4 +1,4 @@
-// Muse: a rosy maple moth, drawn to the glow of your screen.
+// Deskling: a rosy maple moth, drawn to the glow of your screen.
 // A procedural rig: mood gives a target pose, springs move towards it, short actions play on top.
 // Units: 240 wide, feet at y = 0, up is negative.
 'use strict';
@@ -192,7 +192,7 @@ class Moth {
     return t;
   }
 
-  /** Things Muse does on its own, chosen by how tired it is. */
+  /** Things Deskling does on its own, chosen by how tired it is. */
   idle(dt) {
     this.nextIdle -= dt;
     const { level: L, mode } = this.mood;
@@ -279,7 +279,7 @@ class Moth {
     g.x += (g.tx - g.x) * k; g.y += (g.ty - g.y) * k;
   }
 
-  /** A speck of light Muse plays with while you are idle. */
+  /** A speck of light Deskling plays with while you are idle. */
   mote() {
     if (this.mood.mode !== 'idle') return null;
     const t = this.time;
@@ -482,7 +482,7 @@ class Moth {
   }
 
   mouth(c, x, y, o) {
-    const open = clamp(o.open), m = clamp(o.mouth, -1, 1.3);
+    const open = Math.max(clamp(o.open), (this.voice ?? 0) * 0.5), m = clamp(o.mouth, -1, 1.3);
     c.save();
     c.translate(x, y);
     c.lineCap = c.lineJoin = 'round';

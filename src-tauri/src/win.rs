@@ -196,7 +196,7 @@ pub fn newest_transcript(dir: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-/// Holds a program and everything it starts. All of it ends when this is dropped, or when Muse itself dies.
+/// Holds a program and everything it starts. All of it ends when this is dropped, or when Deskling itself dies.
 pub struct Job(#[allow(dead_code)] OwnedHandle);
 
 impl Job {

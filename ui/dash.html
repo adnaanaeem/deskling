@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Muse</title>
+<title>Deskling</title>
 <link rel="stylesheet" href="style.css">
 <style>
   body { padding: 0 clamp(20px, 5vw, 48px) 48px; }
@@ -35,10 +35,12 @@
   form { max-width: 620px; margin-top: 22px; }
   fieldset { border: 0; padding: 0; margin: 0 0 28px; }
   legend { font: 650 18px "Segoe UI Variable Display", "Segoe UI", sans-serif; padding: 0; margin-bottom: 6px; }
+  [hidden] { display: none !important; }
   form label { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 9px 0; border-top: 1px solid var(--line); }
   form label small { display: block; color: var(--soft); font-size: 13px; }
   input[type=number] { width: 78px; font: inherit; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--line), var(--ink) 30%); border-radius: 8px; background: var(--bg); color: var(--ink); text-align: right; }
   select { font: inherit; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--line), var(--ink) 30%); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  input[type=text] { width: 260px; font: inherit; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--line), var(--ink) 30%); border-radius: 8px; background: var(--bg); color: var(--ink); }
   input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--rose); flex: none; }
   input[type=range] { width: 200px; accent-color: var(--rose); }
   #saved { margin-left: 12px; }
@@ -60,7 +62,7 @@
     <section><h2>Claude</h2><dl class="rows" id="claude"></dl></section>
     <section style="grid-column: span 2; min-width: 0"><h2>Apps today</h2><div class="apps" id="apps"></div></section>
   </div>
-  <p class="note">Claude time is time with the Claude window, or a terminal running Claude Code, in front of you. Time with Claude Code is an estimate: a coding app is in front while a Claude Code transcript on this laptop is changing. Muse checks when those files change, not what they say. It can’t see claude.ai in a browser, tokens or billing.</p>
+  <p class="note">Claude time is time with the Claude window, or a terminal running Claude Code, in front of you. Time with Claude Code is an estimate: a coding app is in front while a Claude Code transcript on this laptop is changing. Deskling checks when those files change, not what they say. It can’t see claude.ai in a browser, tokens or billing.</p>
   <section class="wide"><h2>Last seven days</h2><div class="legend" id="legend"></div><div class="week" id="week"></div>
     <details><summary>Show as a table</summary><table id="table"></table></details></section>
   <section class="wide"><h2>When you work</h2><p class="soft" id="busiest" style="margin-bottom:12px"></p><div class="heat" id="heat"></div></section>
@@ -75,18 +77,25 @@
       <label><span>Count as idle after<small>Seconds without keyboard or mouse</small></span><input type="number" name="idle_secs" min="30" max="1800" required></label>
       <label><span>Count as a break after<small>Minutes away. Never shorter than the idle time</small></span><input type="number" name="break_min" min="1" max="60" required></label>
     </fieldset>
-    <fieldset><legend>Muse</legend>
+    <fieldset><legend>Deskling</legend>
       <label><span>Character</span><select name="character"></select></label>
       <label><span>Outfit<small>For Adnan</small></span><select name="outfit"></select></label>
       <label><span>Size</span><input type="range" name="size" min="0.5" max="2" step="0.05"></label>
       <label><span>Speech bubbles</span><input type="checkbox" name="bubbles"></label>
+      <label><span>Talk out loud<small>Speaks his bubbles in an AI-made voice, recorded in advance, so it works offline. Ask him for a joke to try it</small></span><input type="checkbox" name="voice"></label>
       <label><span>Show clones<small>One for each Claude Code session or helper that is working</small></span><input type="checkbox" name="clones"></label>
       <label><span>Show what each clone is doing<small>Reads Claude Code’s logs on this computer. Puts file names, searches and websites on your screen, so turn it off before sharing it</small></span><input type="checkbox" name="thoughts"></label>
       <label><span>Hide while an app is full screen</span><input type="checkbox" name="hide_fullscreen"></label>
       <label><span>Start with Windows</span><input type="checkbox" name="autostart"></label>
     </fieldset>
+    <fieldset><legend>Daily update</legend>
+      <label><span>Tell me about my day<small>Once a day, after five minutes at the laptop: weather, videos and work time. He asks first, and you can say later. The weather comes from Open-Meteo, which gets your rough location from Windows and nothing else</small></span><input type="checkbox" name="daily"></label>
+      <label id="daily-claude"><span>Calendar and something new<small>Asks your Claude Code once a day to read today’s Google Calendar events. He can’t change them. Uses a little of your Claude plan</small></span><input type="checkbox" name="daily_claude"></label>
+      <label><span>Video project folder<small>For videos that still need a date. Leave empty if you don’t have one</small></span><input type="text" name="videos" spellcheck="false"></label>
+      <label id="live"><span>Voice for new sentences<small id="live-note" role="status">Without it he only shows the update. Downloads 157 MB from GitHub and works offline after that</small></span><button type="button" id="live-get">Download</button></label>
+    </fieldset>
     <fieldset><legend>Privacy</legend>
-      <p class="soft" style="margin-bottom:10px">Your activity stays in one file on this laptop. Muse never reads window titles, keystrokes or your screen.<span id="chat-note" hidden> The chat is separate: what you type there, and what it reads for you, goes to Claude through your Claude Code.</span></p>
+      <p class="soft" style="margin-bottom:10px">Your activity stays in one file on this laptop. Deskling never reads window titles, keystrokes or your screen.<span id="chat-note" hidden> The chat is separate: what you type there, and what it reads for you, goes to Claude through your Claude Code.</span></p>
       <label><span>Pause monitoring</span><input type="checkbox" name="paused"></label>
       <div id="exclude"></div>
     </fieldset>

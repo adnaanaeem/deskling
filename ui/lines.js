@@ -1,4 +1,4 @@
-// Things Muse says for fun. Keep each under 90 characters: that is three lines in the bubble.
+// Things Deskling says for fun. Keep each under 90 characters: that is three lines in the bubble.
 'use strict';
 const JOKES = [
   'Why do programmers prefer dark mode? Light attracts bugs.',

@@ -1,5 +1,5 @@
 'use strict';
-// One small working copy of Muse for each working Claude Code session or helper agent. The nearest to him is the first.
+// One small working copy of Deskling for each working Claude Code session or helper agent. The nearest to him is the first.
 const { listen } = window.__TAURI__.event;
 const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
 const WIDE = 504, HIGH = 168, FEET = 149; // the window in rig units; mirrors place_clones in main.rs
@@ -57,7 +57,7 @@ function frame(now) {
     if (c.age <= 0) continue;
     c.muse.update(dt);
     c.seen = clamp(c.seen + (free(at(c.slot), SLOT / 2) ? dt : -dt) * 4, 0, 1);
-    // They step out of Muse, and shrink away when the work is done or the chat needs the place.
+    // They step out of Deskling, and shrink away when the work is done or the chat needs the place.
     const come = pop(c.age / 0.6), go = c.seen * (c.bye === null ? 1 : 1 - smooth(BYE - 0.35, BYE, c.bye));
     const x = mix(left ? WIDE : 0, at(c.slot), Math.min(1, come)), s = SIZE * come * go;
     if (s <= 0.01) continue;
@@ -94,7 +94,7 @@ function notes(c, x, k, dt) {
   c.notes = c.notes.filter(n => n.u < 1);
 }
 
-/** Text size that stays readable when Muse is small. */
+/** Text size that stays readable when Deskling is small. */
 const small = () => Math.max(10.5, 11 * WIDE / innerWidth);
 
 /** What a clone is doing, in up to two lines, with a bar when there is a real number for how far it is. */

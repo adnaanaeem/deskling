@@ -100,7 +100,7 @@ async function check(refused) {
     sign.append(el('code', '', 'https://code.claude.com/docs/en/setup'));
     button('Check again', () => check(), true);
   } else if (s.state === 'in' && outside(s)) {
-    lines('Claude didn’t accept your key', refused, `It is set outside Muse${s.key ? ` (${s.key})` : ''}. Correct it there, then start Muse again.`);
+    lines('Claude didn’t accept your key', refused, `It is set outside Deskling${s.key ? ` (${s.key})` : ''}. Correct it there, then start Deskling again.`);
   } else {
     const go = api => invoke('chat_login', { api }).then(() => check(), e => { fail(e); check(); });
     lines(s.state === 'in' ? 'Please sign in again' : 'Sign in to Claude Code', 'This opens Claude Code’s own sign-in in a new window and your browser. I never see your password or key.');
@@ -121,6 +121,25 @@ listen('agent', ({ payload: e }) => {
   else if (e.k === 'done') { closeAll('No longer needed'); setBusy(false); if (e.error) add(el('p', 'note', e.error)); }
 });
 
+/** Another account is signed in now: it only sees this conversation if the user says so. */
+function switched(message) {
+  setBusy(false);
+  const card = el('section', 'ask'), row = el('div', 'row');
+  card.append(el('h2', '', 'You switched Claude accounts'), el('p', '', 'Start a new chat, or carry on here? If you carry on, the new account sees this conversation.'), row);
+  for (const [name, carry] of [['Carry on here', true], ['New chat', false]]) {
+    const b = el('button', carry ? '' : 'main', name);
+    b.type = 'button';
+    b.onclick = () => { card.remove(); if (!carry) log.replaceChildren(el('p', 'me', message)); send(message, carry); check(); };
+    row.append(b);
+  }
+  add(card);
+  card.scrollIntoView({ block: 'nearest' });
+}
+function send(message, carry) {
+  setBusy(true);
+  invoke('chat_send', { folder: folder.value, text: message, carry }).then(sent => { if (!sent) switched(message); }, e => { fail(e); check(); });
+}
+
 $('form').addEventListener('submit', async ev => {
   ev.preventDefault();
   if (busy) {
@@ -134,9 +153,8 @@ $('form').addEventListener('submit', async ev => {
   if (!message) return;
   add(el('p', 'me', message)); log.scrollTop = log.scrollHeight;
   last = message; text.value = '';
-  setBusy(true);
   localStorage.folder = folder.value = folder.value.trim();
-  invoke('chat_send', { folder: folder.value, text: message }).catch(e => { fail(e); check(); });
+  send(message);
 });
 text.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) $('form').requestSubmit(); }
