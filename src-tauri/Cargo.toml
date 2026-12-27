@@ -1,10 +1,11 @@
 [package]
 name = "muse"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 
 [features]
-# The chat, which runs your own Claude Code. Not in the public build.
+default = ["claude"]
+# The chat, which runs your own Claude Code. Leave it out with --no-default-features.
 claude = []
 
 [build-dependencies]
