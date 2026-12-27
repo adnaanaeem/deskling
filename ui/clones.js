@@ -6,9 +6,9 @@ const WIDE = 504, HIGH = 168, FEET = 149; // the window in rig units; mirrors pl
 const SIZE = 0.5, SLOT = 112, MOST = 4, BYE = 1.7;
 const WORK = ['{ }', '</>', '✓', '01', '…', 'fn()'];
 
-let crew = [], extra = 0, left = true;
-listen('clones', ({ payload: { crew: now, character, outfit, left: side } }) => {
-  left = side;
+let crew = [], extra = 0, left = true, chat = null; // chat: the part of this window it covers, from 0 to 1
+listen('clones', ({ payload: { crew: now, character, outfit, left: side, chat: over } }) => {
+  left = side; chat = over;
   const todo = [...now];
   for (const c of crew.filter(c => c.bye === null)) {
     const at = todo.findIndex(w => w.id === c.who.id);
@@ -24,7 +24,7 @@ listen('clones', ({ payload: { crew: now, character, outfit, left: side } }) => 
     muse.mood = { level: 0, mode: 'work', focus: 1 };
     muse.nextIdle = rand(20, 50); // work first, stretch later
     muse.time = slot * 45; // each starts with a different working picture
-    crew.push({ muse, who, slot, age: -0.25 * i, bye: null, notes: [], next: 1, thought: 0, fright: 99 });
+    crew.push({ muse, who, slot, age: -0.25 * i, bye: null, seen: 0, notes: [], next: 1, thought: 0, fright: 99 });
   });
   for (const c of crew) castMuse(character, outfit, c.muse);
 });
@@ -50,13 +50,15 @@ function frame(now) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const at = slot => left ? WIDE - SLOT * (slot + 0.5) : SLOT * (slot + 0.5);
+  const free = (x, half) => !chat || x + half <= chat[0] * WIDE || x - half >= chat[1] * WIDE;
   for (const c of crew) {
     c.age += dt;
     if (c.bye !== null) c.bye += dt;
     if (c.age <= 0) continue;
     c.muse.update(dt);
-    // They step out of Muse, and shrink away when the work is done.
-    const come = pop(c.age / 0.6), go = c.bye === null ? 1 : 1 - smooth(BYE - 0.35, BYE, c.bye);
+    c.seen = clamp(c.seen + (free(at(c.slot), SLOT / 2) ? dt : -dt) * 4, 0, 1);
+    // They step out of Muse, and shrink away when the work is done or the chat needs the place.
+    const come = pop(c.age / 0.6), go = c.seen * (c.bye === null ? 1 : 1 - smooth(BYE - 0.35, BYE, c.bye));
     const x = mix(left ? WIDE : 0, at(c.slot), Math.min(1, come)), s = SIZE * come * go;
     if (s <= 0.01) continue;
     c.fright += dt; // seconds since the whip cracked: a jump, then five seconds of very fast typing
@@ -73,7 +75,7 @@ function frame(now) {
     label(c.who.name, x, HIGH - 5, small(), Math.min(1, come) * go, SLOT - 6);
   }
   crew = crew.filter(c => c.bye === null || c.bye < BYE);
-  if (extra) {
+  if (extra && free(left ? 26 : WIDE - 26, 26)) {
     ctx.setTransform(k, 0, 0, k, 0, 0);
     label(`+${extra}`, left ? 26 : WIDE - 26, FEET - 30, 17, 1);
   }

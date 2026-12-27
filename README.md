@@ -19,7 +19,7 @@ It can be Adnan or a rosy maple moth: right-click it, or use Settings.
 
 ## Install
 
-Windows only; tested on Windows 11. Download `Muse_0.1.4_x64-setup.exe` from [Releases](../../releases/latest) and run it.
+Windows only; tested on Windows 11. Download `Muse_0.1.5_x64-setup.exe` from [Releases](../../releases/latest) and run it.
 It installs for your user only, adds Muse to the Start menu, and can be removed in Windows Settings > Apps.
 It is not signed, so Windows SmartScreen may warn about an unknown publisher.
 

@@ -176,8 +176,25 @@ fn show_clones(app: &AppHandle, crew: &[agent::Worker], gone: bool) -> bool {
         let i = shared.get();
         (i.cfg.character.clone(), i.cfg.outfit.clone())
     };
-    let _ = app.emit_to("clones", "clones", json!({ "crew": crew, "left": left, "character": character, "outfit": outfit }));
+    let _ = app.emit_to("clones", "clones", json!({ "crew": crew, "left": left, "chat": chat_over(app), "character": character, "outfit": outfit }));
     left
+}
+
+/// The part of the clones' window that the open chat reaches. They are always in front, so they make room for it.
+fn chat_over(app: &AppHandle) -> Option<[f64; 2]> {
+    let rect = |label| {
+        let w = app.get_webview_window(label).filter(|w| !w.is_minimized().unwrap_or(false))?;
+        let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+        Some([p.x, p.y, p.x + s.width as i32, p.y + s.height as i32])
+    };
+    overlap(rect("clones")?, rect("chat")?)
+}
+
+/// From where to where `b` covers `a`, as parts of its width. Both are left, top, right, bottom.
+fn overlap(a: [i32; 4], b: [i32; 4]) -> Option<[f64; 2]> {
+    let edge = (a[3] - a[1]) / 12; // a window's invisible border is not in the way
+    let part = |x: i32| (x.clamp(a[0], a[2]) - a[0]) as f64 / (a[2] - a[0]) as f64;
+    (b[0] < a[2] && b[2] > a[0] && b[1] < a[3] - edge && b[3] > a[1] + edge).then(|| [part(b[0]), part(b[2])])
 }
 
 /// Keeps the clones on the roomier side of Muse, on the same ground. Returns whether that is the left.
@@ -624,4 +641,18 @@ fn main() {
             RunEvent::Exit => flush(&mut app.state::<Shared>().get()),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlap;
+
+    #[test]
+    fn finds_what_the_chat_covers() {
+        let clones = [1000, 500, 1400, 620];
+        assert_eq!(overlap(clones, [1200, 300, 1700, 900]), Some([0.5, 1.0]));
+        assert_eq!(overlap(clones, [900, 300, 1100, 900]), Some([0.0, 0.25]));
+        assert_eq!(overlap(clones, [1400, 300, 1700, 900]), None); // beside them
+        assert_eq!(overlap(clones, [1000, 100, 1400, 508]), None); // above them, touching with its border
+    }
 }
