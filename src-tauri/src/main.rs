@@ -489,10 +489,10 @@ fn beside_pet(app: &AppHandle, w: f64, h: f64) -> (f64, f64) {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let (paused, hidden, size, character, outfit) = {
+    let (paused, voice, hidden, size, character, outfit) = {
         let shared = app.state::<Shared>();
         let i = shared.get();
-        (i.cfg.paused, i.hidden_until > now(), i.cfg.size, i.cfg.character.clone(), i.cfg.outfit.clone())
+        (i.cfg.paused, i.cfg.voice, i.hidden_until > now(), i.cfg.size, i.cfg.character.clone(), i.cfg.outfit.clone())
     };
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let check = |id: &str, text: &str, on| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
@@ -503,6 +503,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     menu.append(&item("dash", "Open dashboard")?)?;
     menu.append(&item("settings", "Settings")?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&check("mute", "Mute his voice", !voice)?)?;
     menu.append(&check("pause", "Pause monitoring", paused)?)?;
     if hidden {
         menu.append(&item("show", "Show Deskling")?)?;
@@ -539,6 +540,22 @@ fn refresh_tray(app: &AppHandle) {
     }
 }
 
+/// Lets him talk out loud, or only show his bubbles. Takes effect in the middle of a word.
+fn talk(app: &AppHandle, on: bool) {
+    let shared = app.state::<Shared>();
+    let mut i = shared.get();
+    i.cfg.voice = on;
+    flush(&mut i);
+    drop(i);
+    let _ = app.emit_to("pet", "voice", on);
+}
+
+#[tauri::command]
+fn set_voice(app: AppHandle, on: bool) {
+    talk(&app, on);
+    refresh_tray(&app);
+}
+
 fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "chat" => open_window(app, "chat", ""),
@@ -549,6 +566,10 @@ fn on_menu(app: &AppHandle, id: &str) {
             let mut i = shared.get();
             i.cfg.paused = !i.cfg.paused;
             flush(&mut i);
+        }
+        "mute" => {
+            let on = app.state::<Shared>().get().cfg.voice;
+            talk(app, !on);
         }
         "boss" => {
             let _ = app.emit_to("pet", "boss", ());
@@ -745,7 +766,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| hide_for(app, 0)))
         .plugin(tauri_plugin_autostart::init(Default::default(), None))
-        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, set_buttons, daily_answer, daily_sound, voice_install, pet_menu, home, chat_send, chat_answer, chat_stop, chat_status, chat_login])
+        .invoke_handler(tauri::generate_handler![get_stats, get_config, set_config, show, set_body, set_buttons, daily_answer, daily_sound, voice_install, set_voice, pet_menu, home, chat_send, chat_answer, chat_stop, chat_status, chat_login])
         .manage(Agent::default())
         .setup(setup)
         .on_window_event(|w, e| match (w.label(), e) {

@@ -2,11 +2,13 @@
 $('dash').onclick = () => invoke('show', { label: 'dash' });
 $('settings').onclick = () => invoke('show', { label: 'settings' }).then(() => closeWindow());
 $('chat').onclick = () => invoke('show', { label: 'chat' }).then(() => closeWindow());
+const showMute = on => { const b = $('mute'); b.textContent = on ? '🔊' : '🔇'; b.title = b.ariaLabel = on ? 'Mute his voice' : 'Let him talk'; b.onclick = () => { invoke('set_voice', { on: !on }); showMute(!on); }; };
 addEventListener('keydown', e => { if (e.key === 'Escape') closeWindow(); });
 
 every(5000, async () => {
   const [s, { cfg, chat }] = await Promise.all([invoke('get_stats'), invoke('get_config')]);
   $('chat').hidden = !chat;
+  showMute(cfg.voice);
   [$('head').textContent, $('sub').textContent] = headline(s);
   meter($('meter'), s, cfg.stages);
   const app = name => s.apps.find(a => a.name === name)?.secs ?? 0;

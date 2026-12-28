@@ -7,7 +7,7 @@ It can be Adnan or a rosy maple moth: right-click it, or use Settings.
 
 - Always on top, transparent, and clicks pass through everywhere except on the character.
 - Click for a small panel, double-click for the dashboard, right-click for the menu. Drag to move.
-- Tells jokes and makes small talk now and then, or on request from the menu. The lines are in `ui/lines.js`. Turn on “Talk out loud” in Settings to hear them, offline, in an AI-made voice ([Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), “Fable”).
+- Tells jokes and makes small talk now and then, or on request from the menu. The lines are in `ui/lines.js`. Turn on “Talk out loud” in Settings to hear them, offline, in an AI-made voice; mute him from his menu or panel, and he goes on in bubbles only ([Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), “Fable”).
 - Shows a small working clone of itself for each Claude Code session and helper agent that is working, with the name of its project folder. Deskling plays the boss: now and then he shouts encouragement and cracks a whip in the air, and they type faster. You can turn the clones off in Settings. It looks at Claude Code’s list of open sessions and its helpers’ status files, not at what they work on.
 - If you turn it on in Settings, each clone shows what it is doing in a thought bubble, with progress when there is a real number for it. This reads the end of Claude Code’s logs on your computer; nothing is stored or sent.
 - Tracks active time, breaks and sessions, plus time in Claude and coding apps. Time with Claude Code is an estimate.
@@ -20,7 +20,7 @@ It can be Adnan or a rosy maple moth: right-click it, or use Settings.
 
 ## Install
 
-Windows only; tested on Windows 11. Download `Deskling_0.1.6_x64-setup.exe` from [Releases](../../releases/latest) and run it.
+Windows only; tested on Windows 11. Download `Deskling_0.1.7_x64-setup.exe` from [Releases](../../releases/latest) and run it.
 It installs for your user only, adds Deskling to the Start menu, and can be removed in Windows Settings > Apps.
 If you still have it under its old name, Muse, setup replaces that and keeps your settings and history.
 It is not signed, so Windows SmartScreen may warn about an unknown publisher.

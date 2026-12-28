@@ -9,6 +9,7 @@ let muse = castMuse('adnan', 'hoodie');
 invoke('get_config').then(({ cfg }) => { muse = castMuse(cfg.character, cfg.outfit, muse); });
 const GROUND = 280 / 290; // feet, as a fraction of the window height
 let state = null, visible = true;
+let rise = 0.69; // the bubble's bottom edge, as a fraction of the window's height
 let crew = { n: 0, left: true }, cracked = false;
 
 // ---- render loop: fast while something happens, slow while Deskling only breathes ----
@@ -45,7 +46,9 @@ function frame(now) {
   if (size !== shape) {
     shape = size;
     invoke('set_body', { w: muse.wide / 240, h: muse.tall / 290 });
-    bubble.style.bottom = `${(1 - GROUND + (muse.tall + 6) / 290) * 100}%`;
+    rise = 1 - GROUND + (muse.tall + 6) / 290;
+    bubble.style.bottom = `${rise * 100}%`;
+    if (bubble.classList.contains('on')) fit(false); // he stretched: the bubble must not leave the window
   }
 }
 next();
@@ -94,8 +97,16 @@ function sound(src, after = () => {}) {
   voice.onended = () => { if (voice === mine) audio.suspend(); after(); };
   audio.resume().then(() => mine.play()).then(() => { clearTimeout(wait); cancelAnimationFrame(raf); next(); }).catch(after);
 }
-/** Slides the bubble back onto the screen when Deskling stands at its edge. */
-async function fit() {
+/** Muted, he goes on in bubbles only. */
+function mute(on) {
+  if (state) state.voice = !on;
+  if (!on) return;
+  voice?.pause(); audio?.suspend();
+  daily?.muted?.();
+}
+listen('voice', ({ payload: on }) => mute(!on));
+/** Keeps the whole bubble on the screen and in the window: slides it sideways, then shrinks long text a little, then lowers it over his hair. */
+async function fit(fresh = true) {
   const [at, screen] = await Promise.all([win.outerPosition(), window.__TAURI__.window.currentMonitor()]);
   if (!screen) return;
   const left = Math.max(0, (screen.position.x - at.x) / devicePixelRatio);
@@ -103,6 +114,12 @@ async function fit() {
   bubble.style.maxWidth = `${(right - left) * 0.92}px`;
   const half = bubble.offsetWidth / 2 + 4, mid = innerWidth / 2;
   bubble.style.setProperty('--x', `${clamp(mid, left + half, right - half) - mid}px`);
+  if (fresh) bubble.style.fontSize = '';
+  const top = Math.max(0, (screen.position.y - at.y) / devicePixelRatio) + (daily ? 12 : 4); // its buttons stick out
+  const over = () => top + bubble.offsetHeight - innerHeight * (1 - rise);
+  if (fresh || over() > 0) for (const f of [1, 0.95, 0.9, 0.85]) { bubble.style.fontSize = `calc(13px * var(--k, 1) * ${f})`; if (over() <= 0) break; }
+  bubble.style.marginBottom = `${-Math.max(0, over())}px`;
+  if (daily) { clearTimeout(touch); touch = setTimeout(clickable, 350); } // after it has moved
 }
 function say(text, { force = false, act, aloud = text } = {}) {
   const now = Date.now();
@@ -136,11 +153,12 @@ async function ask(text, buttons, small) {
   bubble.replaceChildren(text, row);
   await fit();
   bubble.classList.add('on');
-  setTimeout(() => {
-    if (!daily) return;
-    const r = bubble.getBoundingClientRect();
-    invoke('set_buttons', { area: [r.left / innerWidth, r.top / innerHeight, r.right / innerWidth, r.bottom / innerHeight] });
-  }, 350); // after it has popped up
+}
+let touch = 0;
+function clickable() {
+  if (!daily) return;
+  const r = bubble.getBoundingClientRect();
+  invoke('set_buttons', { area: [(r.left - 6) / innerWidth, (r.top - 12) / innerHeight, (r.right + 6) / innerWidth, r.bottom / innerHeight] });
 }
 function endDaily(answer) {
   if (!daily) return;
@@ -152,16 +170,19 @@ function endDaily(answer) {
   if (answer) invoke('daily_answer', { answer });
 }
 async function tell(lines) {
-  const me = daily = {};
+  const me = daily = {}, stop = [['×', () => endDaily(), 'Stop']];
   invoke('daily_answer', { answer: 'now' });
   for (const [i, line] of lines.entries()) {
-    await ask(line, [['×', () => endDaily(), 'Stop']], true);
+    const quiet = ['🔇', () => { mute(true); invoke('set_voice', { on: false }); ask(line, stop, true); }, 'Mute his voice'];
+    await ask(line, state?.voice ? [quiet, ...stop] : stop, true);
     const bytes = state?.voice ? await invoke('daily_sound', { line: i }).catch(() => null) : null;
     if (daily !== me) return;
     const url = bytes && URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
     const read = new Promise(done => { me.timer = setTimeout(done, url ? 1200 : 1800 + line.length * 65); });
-    if (url) await Promise.race([new Promise(done => sound(url, done)), new Promise(done => setTimeout(done, 40e3))]);
+    if (url) await Promise.race([new Promise(done => sound(url, done)), new Promise(done => setTimeout(done, 40e3)), new Promise(done => { me.muted = done; })]);
     await read;
+    // Muted in the middle: leave time to read the rest.
+    if (url && !state?.voice && daily === me) await new Promise(done => { me.timer = setTimeout(done, 1800 + line.length * 65); });
     if (url) URL.revokeObjectURL(url);
     if (daily !== me) return;
   }

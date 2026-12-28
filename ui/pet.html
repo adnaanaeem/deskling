@@ -17,7 +17,10 @@
   #say button { font: inherit; font-size: .92em; padding: .25em .75em; border: 1px solid rgba(43, 18, 48, .25); border-radius: 9px; background: #fff; color: inherit; cursor: pointer; white-space: nowrap; }
   #say button:first-child { background: #b8326b; border-color: #b8326b; color: #fff; }
   #say button:hover { filter: brightness(.93); }
-  #say .x { position: absolute; right: -5px; top: -9px; }
+  #say:has(.x) { padding: 13px 17px 10px; }
+  #say .x { position: absolute; left: -5px; right: -5px; top: -9px; display: flex; }
+  #say .x button:not(:last-child) { background: #fff; border-color: rgba(43, 18, 48, .25); }
+  #say .x button:last-child { margin-left: auto; background: #b8326b; border-color: #b8326b; color: #fff; }
   #say .x button { padding: 0; width: 1.6em; height: 1.6em; line-height: 1.4; border-radius: 50%; }
   #say.on { transform: translateX(-50%); opacity: 1; }
   #say::after { content: ""; position: absolute; left: clamp(22px, calc(50% - var(--x, 0px)), calc(100% - 22px)); bottom: -6px; width: 13px; height: 13px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 0 0 4px 0; }
