@@ -117,7 +117,7 @@ async function fit(fresh = true) {
   if (fresh) bubble.style.fontSize = '';
   const top = Math.max(0, (screen.position.y - at.y) / devicePixelRatio) + (daily ? 12 : 4); // its buttons stick out
   const over = () => top + bubble.offsetHeight - innerHeight * (1 - rise);
-  if (fresh || over() > 0) for (const f of [1, 0.95, 0.9, 0.85]) { bubble.style.fontSize = `calc(13px * var(--k, 1) * ${f})`; if (over() <= 0) break; }
+  if (fresh || over() > 0) for (const f of [1, 0.95, 0.9]) { bubble.style.fontSize = `calc(11px * var(--k, 1) * ${f})`; if (over() <= 0) break; }
   bubble.style.marginBottom = `${-Math.max(0, over())}px`;
   if (daily) { clearTimeout(touch); touch = setTimeout(clickable, 350); } // after it has moved
 }

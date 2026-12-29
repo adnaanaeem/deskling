@@ -10,8 +10,8 @@ const MAX_BREAK: i64 = 3 * 3600;
 /// Claude Code can be quiet this long (thinking, running a tool) and still be in use.
 const CODE_QUIET: i64 = 300;
 
-/// Id and menu name. The drawings are in ui/adnan.js and ui/moth.js.
-pub const CHARACTERS: [(&str, &str); 2] = [("adnan", "Adnan"), ("moth", "Moth")];
+/// Id and menu name. The drawings are in ui/adnan.js, ui/adnan3d.js and ui/moth.js.
+pub const CHARACTERS: [(&str, &str); 3] = [("adnan", "Adnan"), ("adnan3d", "Adnan 3D"), ("moth", "Moth")];
 /// Adnan's clothes; each is a picture in ui/adnan/, listed in FITS in ui/adnan.js.
 pub const OUTFITS: [(&str, &str); 14] = [
     ("hoodie", "Hoodie"), ("headphones", "Hoodie and headphones"), ("watch", "Hoodie and watch"),
@@ -554,7 +554,7 @@ mod tests {
         let c = Config { stages: [0, -5, 1], rest_min: 0, size: f64::NAN, ..Default::default() }.sane();
         assert!(c.stages[0] < c.stages[1] && c.stages[1] < c.stages[2] && c.rest_min > 0 && c.size == 1.0);
         let cast = |id: &str| Config { character: id.into(), ..Default::default() }.sane().character;
-        assert_eq!((cast("moth"), cast("gone")), ("moth".into(), "adnan".into()));
+        assert_eq!((cast("moth"), cast("adnan3d"), cast("gone")), ("moth".into(), "adnan3d".into(), "adnan".into()));
         assert_eq!(Config { outfit: "toga".into(), ..Default::default() }.sane().outfit, "hoodie");
         // Settings saved before characters existed still load.
         assert_eq!(serde_json::from_str::<Config>(r#"{"rest_min":9}"#).unwrap().character, "adnan");

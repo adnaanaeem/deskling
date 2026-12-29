@@ -1,7 +1,7 @@
 # Deskling
 
 A small companion that lives on your desktop, gets sleepy when you work too long, and perks up when you rest.
-It can be Adnan or a rosy maple moth: right-click it, or use Settings.
+It can be Adnan, Adnan in 3D or a rosy maple moth: right-click it, or use Settings.
 
 ![Deskling in every mood](docs/poses.png)
 
@@ -20,7 +20,7 @@ It can be Adnan or a rosy maple moth: right-click it, or use Settings.
 
 ## Install
 
-Windows only; tested on Windows 11. Download `Deskling_0.1.7_x64-setup.exe` from [Releases](../../releases/latest) and run it.
+Windows only; tested on Windows 11. Download `Deskling_0.1.8_x64-setup.exe` from [Releases](../../releases/latest) and run it.
 It installs for your user only, adds Deskling to the Start menu, and can be removed in Windows Settings > Apps.
 If you still have it under its old name, Muse, setup replaces that and keeps your settings and history.
 It is not signed, so Windows SmartScreen may warn about an unknown publisher.
@@ -65,6 +65,8 @@ Keep the project in a short path, or set `CARGO_TARGET_DIR` to one: the linker f
 | `src-tauri/src/main.rs` | Windows, tray, menus, click-through |
 | `ui/moth.js` | Moods, springs and actions shared by all characters, and the moth's drawing |
 | `ui/adnan.js` | Adnan: which picture shows which mood or action, blinking, movement, and the list of characters |
+| `ui/adnan3d.js` | Adnan in 3D: puts body, head, eyes and mouth together from the parts in `ui/adnan/3d/` |
+| `art/parts3d.py` | Packs those parts after Blender has rendered them |
 | `art/cut.py` | Cuts his pictures out of the character sheets into `ui/adnan/`; run it after changing the art |
 | `art/voice.py` | Records his lines into `ui/voice/`; run it after changing what he says |
 | `src-tauri/src/agent.rs` | Finds working Claude Code sessions and helpers for the clones; runs the chat |
@@ -75,7 +77,7 @@ Keep the project in a short path, or set `CARGO_TARGET_DIR` to one: the linker f
 | `ui/pet.js`, `ui/lines.js` | Desktop window: speech and touch; the jokes and small talk |
 | `ui/clones.*`, `ui/whip.js`, `ui/chat.*` | The clones; the boss's whip; the chat |
 | `ui/panel.*`, `ui/dash.*` | Compact panel, dashboard, settings |
-| `test/states.html` | Every pose side by side; open it in a browser when changing a character. `#moth` shows the moth, `#adnan/hoodie` an outfit |
+| `test/states.html` | Every pose side by side; open it in a browser when changing a character. `#moth` shows the moth, `#adnan3d/hoodie` the 3D one, `#adnan/hoodie` an outfit |
 
 ## Data
 

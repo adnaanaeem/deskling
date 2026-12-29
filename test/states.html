@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>Deskling states</title>
 <style>body{margin:0;background:#8fa3b8;font:12px Segoe UI;display:flex;flex-wrap:wrap}figure{margin:4px;text-align:center}canvas{width:192px;height:176px;display:block}</style>
-<script src="../ui/moth.js"></script><script src="../ui/adnan/pics.js"></script><script src="../ui/adnan.js"></script><script>Adnan.path = '../ui/adnan/';</script>
+<script src="../ui/moth.js"></script><script src="../ui/adnan/pics.js"></script><script src="../ui/adnan.js"></script><script src="../ui/adnan/3d/parts.js"></script><script src="../ui/adnan3d.js"></script><script>Adnan.path = '../ui/adnan/';</script>
 <body><script>
 // Every state side by side, frozen after `settle` seconds. Actions are shown at a chosen moment.
 const S = [
@@ -12,6 +12,7 @@ const S = [
   ['wave', { level: 0 }, 'wave', 0.5], ['nod', { level: 0.75 }, 'nod', 0.65], ['preen', { level: 0.1 }, 'preen', 0.5], ['flutter', { level: 0 }, 'flutter', 0.6], 
 ];
 // Every picture is loaded before anything is drawn.
+for (const n in PARTS) document.body.append(Object.assign(Adnan.prototype.image(`3d/${n}`), { hidden: true }));
 for (const n in PICS) for (const f of PICS[n].shut ? [n, n + '-shut'] : [n]) document.body.append(Object.assign(Adnan.prototype.image(f), { hidden: true }));
 onload = () => {
 for (const [name, mood, act, u] of S) {
