@@ -117,6 +117,9 @@ fn track(app: AppHandle) {
             code_at = win::newest_transcript(&transcripts);
         }
         let t = now();
+        let listen = { let i = shared.get(); (!i.cfg.paused).then(|| i.cfg.excluded.clone()) };
+        let playing = listen.as_ref().is_some_and(|excluded| win::playing(excluded));
+        let headphones = listen.is_some() && win::headphones();
         let state = {
             let mut guard = shared.get();
             let inner = &mut *guard;
@@ -140,6 +143,8 @@ fn track(app: AppHandle) {
                 "coding": tr.app.as_deref().is_some_and(is_coding),
                 "today": tr.active_since(days()[6]),
                 "break_secs": cfg.break_min * 60,
+                "playing": playing,
+                "headphones": headphones,
                 "bubbles": cfg.bubbles,
                 "voice": cfg.voice,
                 "character": cfg.character,

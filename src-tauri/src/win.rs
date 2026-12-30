@@ -4,8 +4,13 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 use windows::core::{w, PCWSTR, PWSTR};
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSessionManager as Media, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
+};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -21,6 +26,32 @@ pub fn idle_secs() -> i64 {
         }
         (GetTickCount().wrapping_sub(info.dwTime) / 1000) as i64
     }
+}
+
+/// Does the sound go to headphones? Windows knows which kind of device it plays on.
+pub fn headphones() -> bool {
+    let form = || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let kind = all.GetDefaultAudioEndpoint(eRender, eConsole)?.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_AudioEndpoint_FormFactor)?;
+        u32::try_from(&kind)
+    };
+    form().is_ok_and(|f| f == Headphones.0 as u32 || f == Headset.0 as u32)
+}
+
+/// Is an app playing music or a video? Asks only whether it plays, never what. Our own voice and excluded apps do not count.
+pub fn playing(excluded: &[String]) -> bool {
+    let any = || -> windows::core::Result<bool> {
+        for s in Media::RequestAsync()?.join()?.GetSessions()? {
+            let app = s.SourceAppUserModelId()?.to_string().to_lowercase();
+            let skip = app.contains("deskling") || app.contains("webview2") || excluded.iter().any(|e| app.contains(&e.to_lowercase()));
+            if !skip && s.GetPlaybackInfo()?.PlaybackStatus()? == Playback::Playing {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    any().unwrap_or(false)
 }
 
 fn exe_path(pid: u32) -> Option<String> {
@@ -210,5 +241,15 @@ impl Job {
             AssignProcessToJobObject(h, HANDLE(child.as_raw_handle()))?;
             Ok(job)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_excluded_player_does_not_count() {
+        // Both must answer, whatever this computer has or plays.
+        println!("headphones: {}, playing: {}", super::headphones(), super::playing(&[]));
+        assert!(!super::playing(&[String::new()])); // "" is part of every name, so everything is excluded
     }
 }

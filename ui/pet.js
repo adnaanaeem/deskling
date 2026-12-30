@@ -68,7 +68,7 @@ listen('cursor', e => {
 
 // ---- speech ----
 const pick = list => list[Math.floor(Math.random() * list.length)];
-let hush = 0, quietUntil = 0;
+let hush = 0, quietUntil = 0, telling = null;
 let voice = null, audio = null, ear = null, wave = null;
 /** Opens his mouth as far as the voice is loud right now. */
 function listenToVoice(dt) {
@@ -121,20 +121,20 @@ async function fit(fresh = true) {
   bubble.style.marginBottom = `${-Math.max(0, over())}px`;
   if (daily) { clearTimeout(touch); touch = setTimeout(clickable, 350); } // after it has moved
 }
-function say(text, { force = false, act, aloud = text } = {}) {
+/** `after` runs when he has said it, or when there was time to read it. */
+function say(text, { force = false, act, aloud = text, show = text, after } = {}) {
   const now = Date.now();
   if (daily) return false;
   if (!force && (!state?.bubbles || now < quietUntil)) return false;
+  telling = null; // anything else he says ends the joke
   quietUntil = now + 8 * 60e3; // at most one remark every 8 minutes
-  bubble.textContent = text;
+  bubble.textContent = show;
   fit();
   bubble.classList.add('on');
   clearTimeout(hush);
-  hush = setTimeout(() => bubble.classList.remove('on'), 3200 + text.length * 65);
-  // Out loud, he tells the joke first and laughs after it.
-  const laugh = state?.voice && act === 'giggle';
-  if (act && !laugh) muse.play(act); else if (laugh) muse.action = null;
-  if (state?.voice) speak(aloud, laugh ? () => muse.play(act) : undefined);
+  hush = setTimeout(() => bubble.classList.remove('on'), 3200 + show.length * 65);
+  if (act) muse.play(act);
+  if (state?.voice) speak(aloud, after); else if (after) setTimeout(after, 900 + text.length * 50);
   return true;
 }
 
@@ -187,7 +187,7 @@ async function tell(lines) {
     if (daily !== me) return;
   }
   endDaily();
-  muse.play('wave');
+  joke(true);
 }
 listen('daily', ({ payload: d }) => {
   if (d.soon) { endDaily(); say(d.voice ? 'I’m preparing your day. Give me a few minutes.' : 'One moment, I’m collecting your day.', { force: true, act: 'wave' }); return; }
@@ -200,8 +200,22 @@ listen('daily', ({ payload: d }) => {
   ask('Ready for your daily update?', [['Yes', () => { clearTimeout(daily.timer); tell(d.lines); }], ['Later', () => endDaily('later'), 'Ask again in 30 minutes'], ['Not today', () => endDaily('skip')]]);
   daily.timer = setTimeout(() => endDaily('later'), 60e3);
 });
-const joke = deck(JOKES), chat = deck(CHAT), touched = deck(TOUCHED), poked = deck(POKED);
-listen('joke', () => say(joke(), { force: true, act: 'giggle' }));
+const jokes = deck(JOKES), chat = deck(CHAT), touched = deck(TOUCHED), poked = deck(POKED);
+/** Tells a joke: the setup, a silence, the punchline, and only then his own reaction. */
+const SILENCE = 850;
+function joke(force) {
+  const [setup, punch, act] = jokes(), mine = {};
+  const on = then => { let done = false; const go = () => { if (!done && telling === mine) { done = true; then(); } }; setTimeout(go, 9e3); return go; }; // also if his voice was stopped
+  if (!say(setup, { force, after: on(() => setTimeout(() => {
+    if (telling !== mine) return;
+    say(punch, { force: true, show: `${setup}\n${punch}`, after: on(() => setTimeout(() => { if (telling === mine) muse.play(act); }, 350)) });
+    telling = mine;
+  }, SILENCE)) })) return false;
+  muse.action = null;
+  telling = mine;
+  return true;
+}
+listen('joke', () => joke(true));
 let nextTeam = 0, nextWhip = Infinity;
 const order = deck(BOSS);
 /** Shouts at the clones, in good spirits. */
@@ -231,7 +245,7 @@ let nextChat = Date.now() + rand(15, 25) * 60e3;
 function chatter() {
   if (Date.now() < nextChat) return;
   const funny = Math.random() < 0.6;
-  if (say(funny ? joke() : chat(), { act: funny ? 'giggle' : 'wave' })) nextChat = Date.now() + rand(25, 45) * 60e3;
+  if (funny ? joke() : say(chat(), { act: 'wave' })) nextChat = Date.now() + rand(25, 45) * 60e3;
 }
 const span = secs => {
   const m = Math.round(secs / 60), h = Math.floor(m / 60);
@@ -289,14 +303,21 @@ function react(s, prev) {
   chatter();
 }
 
+let heard = 0, played = 0;
 listen('state', e => {
-  const s = e.payload, prev = state;
+  const s = e.payload, prev = state, now = Date.now();
+  // The silence between two songs is no reason to take his headphones off.
+  if (s.playing) played = now;
+  if (s.playing || s.headphones) heard = now;
+  const phones = now - heard < 6e3, outfit = phones && s.character === 'adnan' ? 'headphones' : s.outfit;
   s.lastSession = s.session || prev?.lastSession || 0;
   state = s;
-  if (s.character !== muse.cast || s.outfit !== muse.outfit) { muse = castMuse(s.character, s.outfit, muse); muse.play('wave'); }
+  if (s.character !== muse.cast || outfit !== muse.outfit) { muse = castMuse(s.character, outfit, muse); muse.play('wave'); }
+  muse.phones = phones; muse.grooving = now - played < 6e3;
   muse.mood.level = s.level;
   muse.mood.focus = s.active && s.coding ? smooth(300, 900, s.session) : 0;
   muse.mood.mode = s.paused ? 'paused' : s.active ? 'work'
+    : muse.grooving ? 'break' // watching or listening together
     : s.away > 1200 ? 'sleep' : s.away > s.break_secs ? 'break' : 'idle';
   react(s, prev);
 });

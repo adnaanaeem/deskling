@@ -6,13 +6,15 @@ It can be Adnan, Adnan in 3D or a rosy maple moth: right-click it, or use Settin
 ![Deskling in every mood](docs/poses.png)
 
 - Always on top, transparent, and clicks pass through everywhere except on the character.
+- Adnan in 3D sits, types, reads, drinks coffee, snacks, plays, dances and naps, with habits that change with his mood and how tired he is.
+- Puts on headphones when yours are connected, or while an app plays music or a video. Windows only tells it that something plays, not what, and nothing is stored. Excluded apps do not count.
 - Click for a small panel, double-click for the dashboard, right-click for the menu. Drag to move.
 - Tells jokes and makes small talk now and then, or on request from the menu. The lines are in `ui/lines.js`. Turn on “Talk out loud” in Settings to hear them, offline, in an AI-made voice; mute him from his menu or panel, and he goes on in bubbles only ([Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), “Fable”).
 - Shows a small working clone of itself for each Claude Code session and helper agent that is working, with the name of its project folder. Deskling plays the boss: now and then he shouts encouragement and cracks a whip in the air, and they type faster. You can turn the clones off in Settings. It looks at Claude Code’s list of open sessions and its helpers’ status files, not at what they work on.
 - If you turn it on in Settings, each clone shows what it is doing in a thought bubble, with progress when there is a real number for it. This reads the end of Claude Code’s logs on your computer; nothing is stored or sent.
 - Tracks active time, breaks and sessions, plus time in Claude and coding apps. Time with Claude Code is an estimate.
 - Chats with you as a Claude agent, if you have Claude Code. See [Chat with Claude](#chat-with-claude).
-- Gives you a daily update, if you turn it on: weather, today's calendar, your scheduled videos, yesterday's work time and something new. See [Daily update](#daily-update).
+- Gives you a daily update, if you turn it on: weather, today's calendar, your scheduled videos, yesterday's work time, something new and a joke. See [Daily update](#daily-update).
 - Private: what it tracks stays in one file on your computer. No window titles, keystrokes or screenshots. Exclude apps or pause at any time.
 - Light: about 1.5% of an 8-thread laptop and 70 MB of memory.
 
@@ -20,7 +22,7 @@ It can be Adnan, Adnan in 3D or a rosy maple moth: right-click it, or use Settin
 
 ## Install
 
-Windows only; tested on Windows 11. Download `Deskling_0.1.8_x64-setup.exe` from [Releases](../../releases/latest) and run it.
+Windows only; tested on Windows 11. Download `Deskling_0.1.9_x64-setup.exe` from [Releases](../../releases/latest) and run it.
 It installs for your user only, adds Deskling to the Start menu, and can be removed in Windows Settings > Apps.
 If you still have it under its old name, Muse, setup replaces that and keeps your settings and history.
 It is not signed, so Windows SmartScreen may warn about an unknown publisher.
@@ -60,7 +62,7 @@ Keep the project in a short path, or set `CARGO_TARGET_DIR` to one: the linker f
 | File | Job |
 |---|---|
 | `src-tauri/src/core.rs` | Samples to time spans, spans to tiredness and statistics. No OS calls. |
-| `src-tauri/src/win.rs` | Idle time, foreground program, cursor. The only file that asks Windows anything. |
+| `src-tauri/src/win.rs` | Idle time, foreground program, cursor, headphones, whether media plays. The only file that asks Windows anything. |
 | `src-tauri/src/db.rs` | SQLite storage |
 | `src-tauri/src/main.rs` | Windows, tray, menus, click-through |
 | `ui/moth.js` | Moods, springs and actions shared by all characters, and the moth's drawing |
@@ -77,6 +79,7 @@ Keep the project in a short path, or set `CARGO_TARGET_DIR` to one: the linker f
 | `ui/pet.js`, `ui/lines.js` | Desktop window: speech and touch; the jokes and small talk |
 | `ui/clones.*`, `ui/whip.js`, `ui/chat.*` | The clones; the boss's whip; the chat |
 | `ui/panel.*`, `ui/dash.*` | Compact panel, dashboard, settings |
+| `test/adnan3d.js`, `test/jokes.js` | Run with `node`: every movement of the 3D Adnan; the timing of a joke |
 | `test/states.html` | Every pose side by side; open it in a browser when changing a character. `#moth` shows the moth, `#adnan3d/hoodie` the 3D one, `#adnan/hoodie` an outfit |
 
 ## Data
